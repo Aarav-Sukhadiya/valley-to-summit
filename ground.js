@@ -1,6 +1,6 @@
 // The ground: rings of triangles around the camera, fine nearby and coarse far away, shaped by the height maps on the graphics card.
 import * as THREE from 'three';
-import { alpine, shadowTwin, shared } from './air.js';
+import { alpine, noiseGLSL, shadowTwin, shared } from './air.js';
 import { heightGLSL, slopeGLSL, LAKE, SUMMIT } from './world.js';
 
 // ---------- Settings ----------
@@ -22,7 +22,13 @@ export const groundKindGLSL = /* glsl */`
   }
 `;
 
-export function makeGround({ grass, dirt, rock, scree, snowNormal }) {
+// Ribs and gullies on steep rock, finer than the height map: metres to add to the land. Drawn only, so nothing should stand on such steep ground.
+const reliefGLSL = /* glsl */`
+  float rib(vec2 p) { float n = 1.0 - abs(noise2(p) * 2.0 - 1.0); return n * n; }
+  float relief(vec2 p) { vec2 q = p + 5.0 * vec2(noise2(p * 0.07), noise2(p * 0.07 + 9.0)); return rib(q * 0.085) * 2.6 + rib(q * 0.21 + 5.0) * 1.5 + rib(q * 0.55 + 3.0) * 0.6; }
+  float reliefHere(float steep, float path, float d) { return smoothstep(0.85, 1.40, steep) * smoothstep(3.0, 7.0, path) * (1.0 - smoothstep(110.0, 330.0, d)); }`;
+
+export function makeGround({ grass, dirt, rock, scree, snowNormal, screeNormal, prints }) {
   // One ring, in whole squares. The hole for the next finer ring moves by one square, so there are four versions, plus one without a hole.
   const N = CELLS + 1, places = new Float32Array(N * N * 3), H = CELLS / 2;
   for (let z = 0, i = 0; z < N; z++) for (let x = 0; x < N; x++) { places[i++] = x - H; places[i++] = 0; places[i++] = z - H; }
@@ -42,26 +48,30 @@ export function makeGround({ grass, dirt, rock, scree, snowNormal }) {
   const full = shape(null, null), holed = [[shape(0, 0), shape(0, 1)], [shape(1, 0), shape(1, 1)]];
 
   const options = {
-    head: `uniform vec3 uRing; ${heightGLSL}`,
+    head: `uniform vec3 uRing; uniform sampler2D uPath; ${heightGLSL} ${slopeGLSL} ${noiseGLSL} ${reliefGLSL}`,
     // Along the outer edge the squares fold into the next ring's bigger ones, so no gaps show.
     body: /* glsl */`{
       vec2 p = uRing.xy + position.xz * uRing.z, big = vec2(uRing.z * 2.0), rest = mod(p, big);
       float fold = smoothstep(${(H * 0.80).toFixed(1)}, ${(H * 0.98).toFixed(1)}, max(abs(position.x), abs(position.z)));
       p -= rest * fold * step(0.001, rest) * vec2(1.0);
-      transformed = vec3(p.x, groundHeight(p), p.y); }`,
-    top: /* glsl */`${slopeGLSL} ${groundKindGLSL}
-      uniform sampler2D tGrass, tGrassN, tDirt, tDirtN, tRock, tRockN, tScree, tSnowN; uniform vec3 uWalker;
-      vec3 gBump = vec3(0.0); vec2 gSlope; float gSnow, gIce;
+      transformed = vec3(p.x, groundHeight(p), p.y);
+      if (uRing.z < 5.0) { vec2 at = vec2(p.x + 160.0, p.y + 2000.0) / vec2(320.0, 2100.0); float path = any(lessThan(at, vec2(0.0))) || any(greaterThan(at, vec2(1.0))) ? 9.0 : texture2D(uPath, at).r * 8.0, here = reliefHere(length(groundSlope(p)), path, distance(p, uEye.xz)); if (here > 0.0) transformed.y += here * relief(p); } }`,
+    top: /* glsl */`${slopeGLSL} ${groundKindGLSL} ${reliefGLSL}
+      uniform sampler2D tGrass, tGrassN, tDirt, tDirtN, tRock, tRockN, tScree, tScreeN, tSnowN, tPrints; uniform vec3 uWalker;
+      vec3 gBump = vec3(0.0); vec2 gSlope; float gSnow, gIce; vec3 gTrod = vec3(0.0);
       vec3 unpackN(vec4 t) { return t.xyz * 2.0 - 1.0; }
       // The relief of crags, too fine for the land's own shape: sharp ribs and ledges, in metres. Also says how deep in a crack a spot is.
       float crag(vec3 p) { float a = 0.55, t = 0.0, w = 1.0; p.y *= 0.55; p += 0.5 * vec3(noise3(p * 1.3), noise3(p * 1.3 + 5.0), noise3(p * 1.3 + 11.0)); for (int i = 0; i < 4; i++) { float n = 1.0 - abs(noise3(p) * 2.0 - 1.0); n *= n; t += a * n * w; w = clamp(n * 1.6, 0.3, 1.0); a *= 0.5; p = p.zxy * 2.13 + 7.7; } return t; }
+      // Snow carved by the wind: low ridges that lie along it, steep on one side.
+      float carved(vec2 p) { vec2 q = vec2(dot(p, vec2(0.86, 0.51)), dot(p, vec2(-0.51, 0.86))); q.y += 1.4 * noise2(q * vec2(0.22, 0.30)); float a = fract(q.y * 0.55 + noise2(q * vec2(0.30, 0.55)) * 1.5), edge = smoothstep(0.0, 0.72, a) * (1.0 - smoothstep(0.80, 1.0, a)); return edge * smoothstep(0.30, 0.68, noise2(q * vec2(0.16, 0.34) + 7.0)) + 0.35 * noise2(q * vec2(0.8, 3.4)); }
       // Two sizes of the same picture, so it doesn't visibly repeat.
       vec3 twice(sampler2D t, vec2 p, float s, float far) { return mix(texture2D(t, p * s).rgb, texture2D(t, p.yx * s * 0.137 + 0.31).rgb, 0.35 + 0.5 * far); }`,
     paint: /* glsl */`{
       vec2 p = vWorldP.xz; float d = length(vWorldP - uEye), far = smoothstep(25.0, 260.0, d), close = 1.0 - smoothstep(18.0, 90.0, d);
       vec4 mask = groundMask(p); gSlope = groundSlope(p);
       float rough = fbm2(p * 0.045) * 0.65 + noise2(p * 0.9) * 0.2 + noise2(p * 0.011) * 0.22;
-      vec4 kind = groundKind(p, vWorldP.y, gSlope, mask, rough);
+      vec4 kind = groundKind(p, vWorldP.y, gSlope, mask, rough); float onPath = uvPath(p), cut = reliefHere(length(gSlope), onPath, d);
+      if (cut > 0.0) { float g = 0.35, h = relief(p); gSlope += cut * vec2(relief(p + vec2(g, 0.0)) - h, relief(p + vec2(0.0, g)) - h) / g; }
       vec3 n = normalize(vec3(-gSlope.x, 1.0, -gSlope.y));
       // rock from three sides, because it is steep
       vec3 w = pow(abs(n), vec3(5.0)); w /= w.x + w.y + w.z; vec3 q = vWorldP * 0.145, r = vWorldP.yzx * 0.021 + 0.37; r = r.zxy;
@@ -87,7 +97,15 @@ export function makeGround({ grass, dirt, rock, scree, snowNormal }) {
       vec3 soil = twice(tDirt, p, 0.24, far); float s = dot(soil, vec3(0.33));
       vec3 needles = mix(mix(vec3(s), soil, 0.55) * vec3(0.62, 0.50, 0.36), vec3(0.055, 0.085, 0.02) * (0.5 + 5.0 * s), smoothstep(0.42, 0.62, noise2(p * 0.35) * 0.6 + noise2(p * 1.7) * 0.4));      // needles with moss
       needles = mix(needles, vec3(0.028, 0.045, 0.018), smoothstep(150.0, 700.0, d) * 0.9);      // far away: the tree tops hide it
-      vec3 loose = twice(tScree, p, 0.26, far); vec3 scree = mix(loose * vec3(1.75, 1.68, 1.58), stone, 0.22);
+      // up close the rock has its own grain: the same scan again, five times smaller, with cracks to match
+      vec3 grain = vec3(0.0), g3 = vWorldP * 0.71 + 0.13; float close1 = (1.0 - smoothstep(22.0, 75.0, d)) * max(kind.z, 0.4 * (1.0 - kind.x - kind.y));
+      if (close1 > 0.01) {
+        vec3 tiny = texture2D(tRock, g3.zy).rgb * w.x + texture2D(tRock, g3.xz).rgb * w.y + texture2D(tRock, g3.xy).rgb * w.z; float usual = dot(textureLod(tRock, vec2(0.5), 9.0).rgb, vec3(0.333));
+        stone *= mix(1.0, clamp(dot(tiny, vec3(0.333)) / usual, 0.35, 2.0), close1 * 0.85);
+        vec3 ax = unpackN(texture2D(tRockN, g3.zy)), ay = unpackN(texture2D(tRockN, g3.xz)), az = unpackN(texture2D(tRockN, g3.xy)); grain = (vec3(0.0, ax.y, ax.x) * w.x + vec3(ay.x, 0.0, ay.y) * w.y + vec3(az.x, az.y, 0.0) * w.z) * close1;
+        vec3 c3 = vWorldP * 0.95; float e = 0.06, m0 = crag(c3), near2 = (1.0 - smoothstep(16.0, 48.0, d)) * kind.z; grain -= (vec3(crag(c3 + vec3(e, 0, 0)), crag(c3 + vec3(0, e, 0)), crag(c3 + vec3(0, 0, e))) - m0) / e * 0.30 * near2; stone *= mix(1.0, 0.55 + 0.80 * m0, near2);
+      }
+      vec3 loose = twice(tScree, p, 0.44, far); vec3 scree = mix(loose * vec3(1.75, 1.68, 1.58), stone, 0.22);
       vec3 c = scree; c = mix(c, meadow, kind.x); c = mix(c, needles, kind.y); c = mix(c, stone, kind.z);
       // gullies: loose stones where water runs
       float gully = smoothstep(0.50, 0.85, mask.r) * smoothstep(0.12, 0.4, length(gSlope)); c = mix(c, scree * 0.8, gully * 0.7 * (1.0 - kind.z));
@@ -97,9 +115,20 @@ export function makeGround({ grass, dirt, rock, scree, snowNormal }) {
       // wet stones on the shores
       float bank = (texture2D(uPath, vec2(p.x + 160.0, p.y + 2000.0) / vec2(320.0, 2100.0)).g - 0.25) * 32.0 + (noise2(p * 0.35) - 0.5) * 5.0 + (noise2(p * 1.6) - 0.5) * 1.6;      // metres from the river
       float shore = max(LAKE_SHORE(p, vWorldP.y), p.y < 100.0 && p.y > -760.0 ? 1.0 - smoothstep(1.5, 4.5, bank) : 0.0), damp1 = p.y < 100.0 && p.y > -760.0 ? 1.0 - smoothstep(-0.5, 1.5, bank) : 0.0; c = mix(c, scree * vec3(0.86, 0.84, 0.78) * (1.0 - 0.45 * damp1), shore); wet = max(shore * 0.25, damp1 * 0.6);
-      gSnow = max(kind.w * (1.0 - trail * 0.3), 0.0); gIce = mask.a;
-      float drift = 0.94 + 0.10 * noise2(p * 0.12) - 0.05 * noise2(p * 1.3);
-      vec3 white = vec3(0.83, 0.885, 0.955) * drift;
+      gIce = mask.a;
+      // Where snow meets rock it follows the rock: it fills cracks and lies on ledges, and ribs stick out of it, so the edge is sharp.
+      float ledge = normalize(n - ribs * 0.62 * craggy).y, height1 = smoothstep(250.0, 335.0, vWorldP.y + (rough - 0.5) * 60.0), lying = max(kind.w, height1 * smoothstep(0.50, 0.80, ledge + 0.25 * (noise2(p * 0.7 + vWorldP.y * 0.5) - 0.5)) * 0.95 * kind.z);
+      float uneven = (0.52 - hollow) * 0.9 * craggy + (0.5 - smoothstep(0.05, 0.35, dot(loose, vec3(0.333)))) * 0.45 * (1.0 - craggy) + (noise2(p * 1.3) - 0.5) * 0.45 + (noise2(p * 5.1) - 0.5) * 0.25 * close, middle = 1.0 - pow(abs(lying * 2.0 - 1.0), 5.0), soft1 = 0.055 + 0.16 * far;
+      gSnow = smoothstep(0.5 - soft1, 0.5 + soft1, lying + uneven * middle);
+      float carve = carved(p), sideways = (texture2D(uPath, vec2(p.x + 160.0, p.y + 2000.0) / vec2(320.0, 2100.0)).b - 0.5) * 16.0, scoured = smoothstep(0.35, 0.65, noise2(p * 0.035 + 3.0));
+      float drift = 0.90 + 0.12 * noise2(p * 0.12) - 0.05 * noise2(p * 1.3) + 0.10 * (carve - 0.4) * scoured * (1.0 - 0.6 * far);
+      vec3 white = vec3(0.83, 0.885, 0.955) * drift; white = mix(white, white * vec3(0.84, 0.92, 1.0), 0.5 * smoothstep(0.45, 0.75, noise2(p * vec2(0.09, 0.05) + 13.0)));      // patches of harder, bluer crust
+      // the trail through the snow: a trench of real boot prints, and the tracks of a fox and of ibex crossing it
+      float walked = smoothstep(338.0, 352.0, vWorldP.y) * (1.0 - smoothstep(0.42, 0.72, abs(sideways + (noise2(vec2(p.y * 0.25, 3.0)) - 0.5) * 0.5) + (noise2(p * 3.0) - 0.5) * 0.25)) * (1.0 - smoothstep(30.0, 90.0, d)); vec4 step2 = texture2D(tPrints, p * vec2(0.58, 0.58)); gTrod = vec3((step2.xy * 2.0 - 1.0) * 2.6, 1.0) * walked;
+      white *= mix(1.0, 0.42 + 0.72 * step2.z, walked);
+      gTrod.xy += vec2(sign(sideways) * smoothstep(0.35, 0.62, abs(sideways)) * (1.0 - smoothstep(0.62, 1.05, abs(sideways))), 0.0) * -0.55 * smoothstep(338.0, 352.0, vWorldP.y) * close;
+      if (d < 60.0) for (int i = 0; i < 3; i++) { float I = float(i), stride = i == 1 ? 0.36 : 0.62, at = p.y / stride, foot = floor(at), wayX = (i == 0 ? 5.5 : i == 1 ? -3.6 : -7.5) + 5.0 * sin(p.y * (0.031 + 0.009 * I) + I * 2.0) + 1.4 * sin(p.y * 0.13 + I);
+        vec2 o = vec2(sideways - wayX - (mod(foot, 2.0) * 2.0 - 1.0) * (i == 1 ? 0.045 : 0.10), (fract(at) - 0.5) * stride); float size = i == 1 ? 0.075 : 0.115, r1 = length(o * vec2(1.35, 1.0)) / size, dent = 1.0 - smoothstep(0.45, 1.0, r1); white *= 1.0 - 0.36 * dent; gTrod.xy += o / size * (smoothstep(0.35, 0.8, r1) - smoothstep(0.8, 1.35, r1)) * -1.3; }
       float depthIce = gIce * smoothstep(0.46, 0.22, mask.g); white = mix(white, vec3(0.13, 0.42, 0.62), depthIce * 0.85); glow += vec3(0.01, 0.10, 0.17) * depthIce * uSkyLight.b;
       white = mix(white, vec3(0.62, 0.78, 0.90), gIce * smoothstep(0.58, 0.72, fbm2(p * vec2(0.05, 0.16))) * 0.6);      // bare blue ice between the snow
       // the ice cave's floor takes on the blue of its walls
@@ -110,16 +139,17 @@ export function makeGround({ grass, dirt, rock, scree, snowNormal }) {
       float sparkle = step(0.9975, hash3(floor(vWorldP * 150.0) + floor(normalize(vWorldP - uEye) * 90.0))) * close * gSnow; glow += uLight * sparkle * 0.55 * mountainSun(vWorldP);
       // fine relief
       vec3 bg = unpackN(texture2D(tGrassN, p * 0.22)), bd = unpackN(texture2D(tDirtN, p * 0.24)), bs = unpackN(texture2D(tSnowN, p * 0.16)) * 0.8 + unpackN(texture2D(tSnowN, p.yx * 0.021)) * 0.8;
-      vec3 flat1 = vec3(mix(bd.xy * 1.1, bg.xy, kind.x + kind.y * 0.3), 0.0); flat1.xy = mix(flat1.xy, bs.xy * 0.75, gSnow) * (1.0 - 0.6 * far);
+      vec2 broken = unpackN(texture2D(tScreeN, p * 0.44)).xy * vec2(1.0, -1.0) * 1.5; if (gSnow > 0.02 && d < 220.0) { float g = 0.09, c0 = carved(p); vec2 lean = vec2(carved(p + vec2(g, 0.0)) - c0, carved(p + vec2(0.0, g)) - c0) / g; bs.xy = bs.xy * 1.5 - clamp(lean, -2.5, 2.5) * (0.10 + 0.34 * smoothstep(0.35, 0.65, noise2(p * 0.035 + 3.0))) * (1.0 - smoothstep(60.0, 220.0, d)); bs.xy += unpackN(texture2D(tSnowN, p * 0.61)).xy * 0.9 * close; bs.xy = mix(bs.xy, gTrod.xy, max(gTrod.z, 0.0)) + gTrod.xy * (1.0 - gTrod.z); }
+      vec3 flat1 = vec3(mix(mix(broken, bd.xy * 1.1, kind.y), bg.xy, kind.x), 0.0); flat1.xy = mix(flat1.xy, bs.xy * 0.75, gSnow) * (1.0 - 0.6 * far);
       vec3 tx = unpackN(texture2D(tRockN, q.zy)), ty = unpackN(texture2D(tRockN, q.xz)), tz = unpackN(texture2D(tRockN, q.xy)), ux = unpackN(texture2D(tRockN, r.zy)), uy = unpackN(texture2D(tRockN, r.xz)), uz = unpackN(texture2D(tRockN, r.xy));
       tx.xy = tx.xy * (1.0 - 0.5 * far) + ux.xy; ty.xy = ty.xy * (1.0 - 0.5 * far) + uy.xy; tz.xy = tz.xy * (1.0 - 0.5 * far) + uz.xy;
       vec3 stoneBump = vec3(0.0, tx.y, tx.x) * w.x + vec3(ty.x, 0.0, ty.y) * w.y + vec3(tz.x, tz.y, 0.0) * w.z;
-      gBump = mix(vec3(flat1.x, 0.0, flat1.y), stoneBump * 1.25 - ribs * 0.62, max(kind.z, 0.35 * (1.0 - kind.x - kind.y)) * (1.0 - gSnow)); }`,
+      gBump = mix(vec3(flat1.x, 0.0, flat1.y), stoneBump * 1.25 - ribs * 0.62 + grain * 1.1, max(kind.z, 0.35 * (1.0 - kind.x - kind.y)) * (1.0 - gSnow)); }`,
     bump: /* glsl */`{ vec3 n = normalize(vec3(-gSlope.x, 1.0, -gSlope.y) + gBump * 0.9);
       normal = normalize((viewMatrix * vec4(n, 0.0)).xyz); roughnessFactor = mix(0.97, 0.62, gSnow) - wet; }`,
     uniforms: {
       tGrass: { value: grass.map }, tGrassN: { value: grass.normalMap }, tDirt: { value: dirt.map }, tDirtN: { value: dirt.normalMap },
-      tRock: { value: rock.map }, tRockN: { value: rock.normalMap }, tScree: { value: scree }, tSnowN: { value: snowNormal }, uPath: shared.uPath,
+      tRock: { value: rock.map }, tRockN: { value: rock.normalMap }, tScree: { value: scree }, tScreeN: { value: screeNormal }, tPrints: { value: prints }, tSnowN: { value: snowNormal }, uPath: shared.uPath,
     },
   };
   // How far a spot is from the path, from a small picture made in air.js.

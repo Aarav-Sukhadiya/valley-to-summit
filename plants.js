@@ -8,7 +8,9 @@ import { plain } from './lod.js';
 
 // ---------- Settings ----------
 const TREE_GAP = 4.7;                  // metres between trees where the forest is thick
-const TREE_LEVELS = [28, 95];          // metres up to which trees are drawn in full, and simpler; beyond that they are pictures
+// Metres over which each version of a tree dissolves into the next: full to simpler, simpler to picture. Wide, so the change can't be seen.
+const FADE = [[30, 46], [88, 130]];
+const SIDES = 8;                       // each tree is pictured from this many sides
 const TREE_LINE = 214;                 // height where trees give up
 
 // ---------- The forest ----------
@@ -46,61 +48,80 @@ export function makeForest({ scene, renderer, bark, needles, models, drawOnce })
       // pines like the lake and dry slopes, firs the deep forest, spruces everywhere
       const pines = clamp(0.20 + noise(tx * 0.011, tz * 0.011, 12) * 0.5 + 0.18 * smoothstep(y, 130, 160), 0.04, 0.6), firs = 0.24 * (1 - high) * smoothstep(y, 20, 45);
       const family = young ? 0 : r2 < pines * (1 - high) ? 2 : r2 < pines * (1 - high) + firs ? 1 : 0;
-      const size = young ? 0.9 + 4.2 * r3 ** 2 : family === 0 ? (6 + 14 * r3 ** 1.2) * (1 - 0.68 * high) : (12 + 11 * r3) * (1 - 0.5 * high);
-      list.push({ x: tx, y: y - 0.12, z: tz, size, turn: r4 * 6.283, kind: family * 3 + Math.floor(r5 * 29.99) % 3, tint: 0.74 + 0.5 * ((r1 / thick * 7.3) % 1) });
+      // A wild forest has every age in it: saplings, young trees under the others, a mixed canopy, and a few old giants above it all.
+      const tier = (r3 * 7.13) % 1, tall = young ? 0.9 + 4.6 * r3 ** 1.8 : tier < 0.27 ? 3 + 6 * r3 : tier < 0.52 ? 9 + 6 * r3 : tier < 0.90 ? 15 + 11 * r3 : 29 + 13 * r3;
+      const size = tall * (young ? 1 : 1 - (tier < 0.9 ? 0.62 : 0.72) * high), kindOf = size < 8 ? 0 : family;
+      const wide = (tier >= 0.9 && !young ? 0.72 : 0.84) + 0.36 * ((r1 / thick * 13.7) % 1);        // slender or broad
+      list.push({ x: tx, y: y - 0.12, z: tz, size, wide, turn: r4 * 6.283, kind: kindOf * 3 + Math.floor(r5 * 29.99) % 3, tint: 0.74 + 0.5 * ((r1 / thick * 7.3) % 1) });
     }
     return list;
   });
 
   const sway = 0.0045, look = { sway, snow: 0.75, through: 0.5 };
-  const leafMaterial = alpine(new THREE.MeshStandardMaterial({ map: needles, alphaTest: 0.36, side: THREE.DoubleSide, vertexColors: true, roughness: 0.82, alphaToCoverage: true }), {
-    ...look, bump: 'normal = normalize(vNormal);', paint: 'diffuseColor.rgb *= 1.05; diffuseColor.a = clamp(diffuseColor.a * (1.0 + 0.045 * distance(vWorldP, uEye)), 0.0, 1.0);' });      // lit by the shape of the crown, not the side of each card
+  // During a change both versions are drawn, and share the pixels between them in a fine fixed pattern. vShow: which part of the pattern is ours.
+  const fades = d => FADE.map(([a, b]) => `1.0 - smoothstep(${a.toFixed(1)}, ${b.toFixed(1)}, ${d})`);
+  const pattern = 'float dots = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))); if (dots < vShow.x || dots >= vShow.y) discard;';
+  const [full, simple] = fades('distance(uEye.xz, instanceMatrix[3].xz)');
+  const share = level => ({ head: 'varying vec2 vShow;', top: 'varying vec2 vShow;', body: `vShow = vec2(${level ? full : '0.0'}, ${level ? simple : full});` });
+  const leafMaterial = level => alpine(new THREE.MeshStandardMaterial({ map: needles, alphaTest: 0.36, side: THREE.DoubleSide, vertexColors: true, roughness: 0.82, alphaToCoverage: true }), {
+    ...look, ...share(level), bump: 'normal = normalize(vNormal);', paint: pattern + 'if (dots > smoothstep(0.9, 3.0, distance(vWorldP, uEye))) discard; diffuseColor.rgb *= 1.05; diffuseColor.a = clamp(diffuseColor.a * (1.0 + 0.045 * distance(vWorldP, uEye)), 0.0, 1.0);' });      // lit by the shape of the crown, not the side of each card
   const leafShadow = shadowTwin({ sway }, { map: needles, alphaTest: 0.36, side: THREE.DoubleSide });
-  const woodMaterial = alpine(new THREE.MeshStandardMaterial({ ...bark, vertexColors: true, roughness: 0.95, color: 0xa89888 }), { sway, paint: 'diffuseColor.rgb *= 0.8 + 0.4 * noise3(vWorldP * 1.7); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.045, 0.07, 0.02), 0.6 * smoothstep(0.45, 0.75, noise3(vWorldP * vec3(3.0, 0.8, 3.0))) * step(vWorldP.y, 150.0));' });
-  const MOST = [110, 460];
-  const near = kinds.map(({ levels }) => levels.map((geometries, level) => [['needles', leafMaterial], ['wood', woodMaterial]].map(([name, material]) => {
-    const mesh = new THREE.InstancedMesh(geometries[name], material, MOST[level]);
+  const woodMaterial = level => alpine(new THREE.MeshStandardMaterial({ ...bark, vertexColors: true, roughness: 0.95, color: 0xa89888 }), { sway, ...share(level), paint: pattern + 'diffuseColor.rgb *= 0.8 + 0.4 * noise3(vWorldP * 1.7); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.045, 0.07, 0.02), 0.6 * smoothstep(0.45, 0.75, noise3(vWorldP * vec3(3.0, 0.8, 3.0))) * step(vWorldP.y, 150.0));' });
+  const MOST = [260, 760], materials = [0, 1].map(level => ({ needles: leafMaterial(level), wood: woodMaterial(level) }));
+  const near = kinds.map(({ levels }) => levels.map((geometries, level) => ['needles', 'wood'].map(name => {
+    const mesh = new THREE.InstancedMesh(geometries[name], materials[level][name], MOST[level]);
     mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MOST[level] * 3), 3);
     mesh.frustumCulled = false; mesh.receiveShadow = mesh.castShadow = true; mesh.count = 0;
-    if (material === leafMaterial) mesh.customDepthMaterial = leafShadow;
+    if (name === 'needles') mesh.customDepthMaterial = leafShadow;
     scene.add(mesh);
     return mesh;
   })));
 
-  // Pictures of all kinds, side by side, for the forest further away.
-  const N = KINDS.length, HALF = 0.34, atlas = new THREE.WebGLRenderTarget(288 * N, 848, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, samples: 4, type: THREE.HalfFloatType });
-  atlas.texture.anisotropy = 4;
+  // Pictures of every kind from all sides, for the forest further away: one of the colours, one of which way the surface faces,
+  // so that a picture takes the light just like the real shape it stands for.
+  const N = KINDS.length, EDGE = 0.02;
+  let HALF = 0; for (const { levels } of kinds) { const p = levels[1].needles.attributes.position; for (let i = 0; i < p.count; i++) HALF = Math.max(HALF, Math.hypot(p.getX(i), p.getZ(i))); }
+  HALF = Math.min(HALF, 0.36) + 0.005;
+  const atlas = new THREE.WebGLRenderTarget(256 * N, 384 * SIDES, { count: 2, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
+  atlas.textures[0].colorSpace = THREE.SRGBColorSpace; for (const t of atlas.textures) t.anisotropy = 4;
   {
-    const stage = new THREE.Scene(), eye = new THREE.OrthographicCamera(-HALF * N, HALF * N, 1, 0, 0, 4);
+    const stage = new THREE.Scene(), eye = new THREE.OrthographicCamera(-HALF * N, HALF * N, SIDES * (1 + 2 * EDGE) - EDGE, -EDGE, 0, 4);
     eye.position.set(0, 0, 2);
-    const flat = new THREE.MeshBasicMaterial({ map: needles, alphaTest: 0.3, side: THREE.DoubleSide, vertexColors: true }), wood = new THREE.MeshBasicMaterial({ color: 0x43372b });
-    kinds.forEach(({ levels }, k) => { for (const mesh of [new THREE.Mesh(levels[0].needles, flat), new THREE.Mesh(levels[0].wood, wood)]) { mesh.position.x = (k * 2 + 1 - N) * HALF; stage.add(mesh); } });
+    const paint = (map, tone, cut) => new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, side: THREE.DoubleSide, uniforms: { map: { value: map }, tone: { value: tone } },
+      vertexShader: 'in vec4 color; out vec2 vAt; out vec3 vTone, vFace; void main() { vAt = uv; vTone = color.rgb; vFace = normal; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: `uniform sampler2D map; uniform vec3 tone; in vec2 vAt; in vec3 vTone, vFace; layout(location = 0) out vec4 oColour; layout(location = 1) out vec4 oFace;
+        void main() { vec4 c = texture(map, vAt); ${cut ? 'if (c.a < 0.065) discard;' : ''} oColour = vec4(c.rgb * vTone * tone, 1.0); oFace = vec4(normalize(vFace) * 0.5 + 0.5, 1.0); }` });
+    const leaf = paint(needles, new THREE.Color(1.05, 1.05, 1.05), true), wood = paint(bark.map, new THREE.Color(0xa89888).multiplyScalar(0.7), false);
+    kinds.forEach(({ levels }, k) => { for (let side = 0; side < SIDES; side++) for (const mesh of [new THREE.Mesh(levels[1].needles, leaf), new THREE.Mesh(levels[1].wood, wood)]) {
+      mesh.position.set((k * 2 + 1 - N) * HALF, side * (1 + 2 * EDGE), 0); mesh.rotation.y = -side / SIDES * Math.PI * 2; stage.add(mesh); } });
     drawOnce(() => {
       const before = renderer.getClearColor(new THREE.Color()), alpha = renderer.getClearAlpha();
-      renderer.setRenderTarget(atlas); renderer.setClearColor(0x1a2412, 0); renderer.clear(); renderer.render(stage, eye);
+      renderer.setRenderTarget(atlas); renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(stage, eye);
       renderer.setRenderTarget(null); renderer.setClearColor(before, alpha);
     });
   }
   const quad = new THREE.InstancedBufferGeometry();
-  quad.setAttribute('position', new THREE.Float32BufferAttribute([-HALF, 0, 0, HALF, 0, 0, HALF, 1, 0, -HALF, 1, 0], 3));
+  quad.setAttribute('position', new THREE.Float32BufferAttribute([-HALF, -EDGE, 0, HALF, -EDGE, 0, HALF, 1 + EDGE, 0, -HALF, 1 + EDGE, 0], 3));
   quad.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], 3));
   quad.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
   quad.setIndex([0, 1, 2, 0, 2, 3]);
-  const spots = new Float32Array(trees.length * 4), looks = new Float32Array(trees.length * 2);
-  trees.forEach((t, i) => { spots.set([t.x, t.y, t.z, t.size], i * 4); looks.set([t.kind, t.tint], i * 2); });
-  quad.setAttribute('aSpot', new THREE.InstancedBufferAttribute(spots, 4)); quad.setAttribute('aLook', new THREE.InstancedBufferAttribute(looks, 2));
+  const spots = new Float32Array(trees.length * 4), looks = new Float32Array(trees.length * 4);
+  trees.forEach((t, i) => { spots.set([t.x, t.y, t.z, t.size], i * 4); looks.set([t.kind, t.tint, t.turn, t.wide], i * 4); });
+  quad.setAttribute('aSpot', new THREE.InstancedBufferAttribute(spots, 4)); quad.setAttribute('aLook', new THREE.InstancedBufferAttribute(looks, 4));
   quad.instanceCount = trees.length;
-  const uCentre = { value: new THREE.Vector2(1e9, 0) };          // the same centre as the real trees, so none is missing or drawn twice
-  const pictures = new THREE.Mesh(quad, alpine(new THREE.MeshStandardMaterial({ map: atlas.texture, alphaTest: 0.36, roughness: 0.9, alphaToCoverage: true, side: THREE.DoubleSide }), {
-    snow: 0.6, through: 0.35, uniforms: { uCentre },
-    head: 'attribute vec4 aSpot; attribute vec2 aLook; uniform vec2 uCentre; varying vec3 vSide; varying vec2 vCard; varying float vTint;',
-    // Turned to face the eye; folded away where the real shape stands.
-    body: /* glsl */`{ vec2 to = normalize(cameraPosition.xz - aSpot.xz); vec3 side = vec3(to.y, 0.0, -to.x); vSide = side; vTint = aLook.y; float flip = mod(floor(aLook.y * 91.0), 2.0) * 2.0 - 1.0; vCard = vec2((uv.x * 2.0 - 1.0) * flip, uv.y);
-      float show = step(${TREE_LEVELS[1].toFixed(1)}, distance(uCentre, aSpot.xz));
-      transformed = aSpot.xyz + (side * position.x * flip + vec3(0.0, position.y, 0.0)) * aSpot.w * show; vMapUv = vec2((uv.x + aLook.x) / ${N}.0, uv.y); }`,
-    top: 'varying vec3 vSide; varying vec2 vCard; varying float vTint;',
-    paint: 'diffuseColor.rgb = diffuseColor.rgb / max(diffuseColor.a, 0.3) * 1.05 * vTint; diffuseColor.a = clamp(diffuseColor.a * (1.0 + 0.0025 * distance(vWorldP, uEye)), 0.0, 1.0); vec3 cardUp = vec3(0.0, 1.0, 0.0);',
-    bump: 'normal = normalize((viewMatrix * vec4(normalize(vSide * vCard.x * 1.1 + cross(vSide, cardUp) * 0.75 * sqrt(max(0.0, 1.0 - vCard.x * vCard.x)) + cardUp * 0.62), 0.0)).xyz);',
+  const pictures = new THREE.Mesh(quad, alpine(new THREE.MeshStandardMaterial({ alphaTest: 0.36, roughness: 0.82, alphaToCoverage: true, side: THREE.DoubleSide }), {
+    snow: 0.75, through: 0.5, uniforms: { tTree: { value: atlas.textures[0] }, tFace: { value: atlas.textures[1] } },
+    head: 'attribute vec4 aSpot; attribute vec4 aLook; varying vec2 vShow; varying vec4 vSides; varying vec4 vLook;',
+    // Turned to face the eye, showing the two sides of the tree nearest to the one seen from here. Folded away where the real shape stands.
+    body: /* glsl */`{ vec2 to = normalize(cameraPosition.xz - aSpot.xz); vec3 side = vec3(to.y, 0.0, -to.x);
+      vShow = vec2(${fades('distance(uEye.xz, aSpot.xz)')[1]}, 1.0);
+      float at = mod((atan(to.x, to.y) - aLook.z) / 6.2831853 * ${SIDES}.0, ${SIDES}.0), first = floor(at);
+      vSides = vec4((uv.x + aLook.x) / ${N}.0, (uv.y + first) / ${SIDES}.0, (uv.y + mod(first + 1.0, ${SIDES}.0)) / ${SIDES}.0, smoothstep(0.25, 0.75, at - first)); vLook = vec4(cos(aLook.z), sin(aLook.z), aLook.y, 0.0);
+      transformed = aSpot.xyz + (side * position.x * aLook.w + vec3(0.0, position.y, 0.0)) * aSpot.w * step(vShow.x, 0.999); }`,
+    top: 'uniform sampler2D tTree, tFace; varying vec2 vShow; varying vec4 vSides; varying vec4 vLook;',
+    paint: pattern + `diffuseColor = mix(texture2D(tTree, vSides.xy, -0.8), texture2D(tTree, vSides.xz, -0.8), vSides.w); vec4 face = mix(texture2D(tFace, vSides.xy, -0.8), texture2D(tFace, vSides.xz, -0.8), vSides.w);
+      diffuseColor.rgb = diffuseColor.rgb / max(diffuseColor.a, 0.05) * vLook.z; vec3 facing = face.rgb / max(face.a, 0.05) * 2.0 - 1.0; diffuseColor.a = clamp(diffuseColor.a * (1.0 + 0.0025 * distance(vWorldP, uEye)), 0.0, 1.0);`,
+    bump: 'normal = normalize((viewMatrix * vec4(facing.x * vLook.x + facing.z * vLook.y, facing.y, facing.z * vLook.x - facing.x * vLook.y, 0.0)).xyz + vec3(0.0, 0.0, 1e-4));',
   }));
   pictures.frustumCulled = false; pictures.receiveShadow = false;
   scene.add(pictures);
@@ -114,17 +135,18 @@ export function makeForest({ scene, renderer, bark, needles, models, drawOnce })
     // x, z: the eye. dx, dz: which way it looks. wide: cosine of half the width of view.
     follow(x, z, dx, dz, wide) {
       if (Math.hypot(x - at.x, z - at.y) < 1.5 && dx * at.z + dz * at.w > 0.996) return;
-      at.set(x, z, dx, dz); uCentre.value.set(x, z);
-      const filled = KINDS.map(() => [0, 0]), far = TREE_LEVELS[1], reach = Math.ceil(far / SQUARE), cx = Math.floor(x / SQUARE), cz = Math.floor(z / SQUARE);
+      at.set(x, z, dx, dz);
+      const filled = KINDS.map(() => [0, 0]), far = FADE[1][1] + 2, reach = Math.ceil(far / SQUARE), cx = Math.floor(x / SQUARE), cz = Math.floor(z / SQUARE);
       for (let i = -reach; i <= reach; i++) for (let j = -reach; j <= reach; j++) for (const t of land.get(`${cx + i},${cz + j}`) ?? []) {
         const ox = t.x - x, oz = t.z - z, d = Math.hypot(ox, oz); if (d >= far) continue;
         if (d > 50 && ox * dx + oz * dz < d * (wide - 0.22)) continue;        // behind the eye, and too far for its shadow to show
-        let level = d < TREE_LEVELS[0] ? 0 : 1; const count = filled[t.kind];
-        if (!level && count[0] >= MOST[0]) level = 1;
-        if (count[level] >= MOST[level]) continue;
-        const k = count[level]++;
-        dummy.position.set(t.x, t.y, t.z); dummy.rotation.y = t.turn; dummy.scale.setScalar(t.size); dummy.updateMatrix();
-        for (const mesh of near[t.kind][level]) { mesh.setMatrixAt(k, dummy.matrix); mesh.setColorAt(k, tone.setScalar(t.tint)); }
+        dummy.position.set(t.x, t.y, t.z); dummy.rotation.y = t.turn; dummy.scale.set(t.size * t.wide, t.size, t.size * t.wide); dummy.updateMatrix(); tone.setScalar(t.tint);
+        for (let level = 0; level < 2; level++) {          // both, while one dissolves into the other
+          if (level ? d < FADE[0][0] - 2 : d > FADE[0][1] + 2) continue;
+          const count = filled[t.kind]; if (count[level] >= MOST[level]) continue;
+          const k = count[level]++;
+          for (const mesh of near[t.kind][level]) { mesh.setMatrixAt(k, dummy.matrix); mesh.setColorAt(k, tone); }
+        }
       }
       near.forEach((levels, kind) => levels.forEach((pair, level) => pair.forEach(mesh => { const n = filled[kind][level]; mesh.count = n; mesh.visible = n > 0; if (!n) return;
         for (const a of [mesh.instanceMatrix, mesh.instanceColor]) { a.clearUpdateRanges(); a.addUpdateRange(0, n * a.itemSize); a.needsUpdate = true; } })));
@@ -166,6 +188,13 @@ const SPECIES = [
   { model: 'willow', cell: 26, each: 0.15, near: 15, reach: 5, keep: `grow = step(0.4, (kind.x + kind.y) * trod) * smoothstep(1.6, 3.2, path) * ${patch(13, 0.05, 0.40)};`, size: `(0.9 + 1.5 * r.w) * ${lower}`, tint: `${greener} diffuseColor.rgb *= vec3(0.85, 1.0, 0.75);` },
   { model: 'periwinkle', cell: 22, each: 0.4, near: 12, reach: 5, keep: `grow = step(0.4, (kind.x * 0.7 + kind.y) * trod) * smoothstep(1.2, 2.4, path) * ${patch(14, 0.06, 0.46)};`, size: `(0.6 + 0.6 * r.w) * ${lower}` },
   { model: 'heath', cell: 20, each: 0.7, near: 10, reach: 5, keep: `grow = step(0.25, (kind.x + kind.y * 0.8 + (1.0 - kind.z) * smoothstep(150.0, 190.0, y) * 0.6) * trod) * ${patch(15, 0.06, 0.45)} * (1.0 - smoothstep(235.0, 262.0, y));`, size: '0.5 + 0.7 * r.w', tint: 'diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.35, 0.72, 0.85), smoothstep(0.55, 0.7, noise2(vRoot.xz * 0.09)));' },
+  { model: 'bush', cell: 34, each: 0.040, near: 18, reach: 4, keep: `grow = step(0.4, kind.y * trod) * smoothstep(2.2, 4.0, path) * ${patch(16, 0.045, 0.34)};`, size: `(1.5 + 1.7 * r.w) * ${lower}`, tint: 'diffuseColor.rgb *= vec3(0.66, 0.86, 0.42);' },
+  { model: 'bush-tall', cell: 30, each: 0.050, near: 16, reach: 4, keep: `grow = step(0.4, kind.y * trod) * smoothstep(1.8, 3.4, path) * ${patch(17, 0.06, 0.36)};`, size: `(1.1 + 1.5 * r.w) * ${lower}`, tint: 'diffuseColor.rgb *= vec3(0.64, 0.84, 0.44);' },
+  { model: 'bush-upright', cell: 26, each: 0.085, near: 13, reach: 4, keep: `grow = step(0.3, (kind.x + kind.y * 0.8 + (1.0 - kind.z) * smoothstep(150.0, 190.0, y) * 0.5) * trod) * smoothstep(1.4, 2.8, path) * ${patch(18, 0.07, 0.40)} * (1.0 - smoothstep(232.0, 258.0, y));`, size: `(0.7 + 0.9 * r.w) * ${lower}`, tint: 'diffuseColor.rgb *= vec3(0.80, 1.02, 0.62);' },
+  { model: 'bush-bright', cell: 26, each: 0.060, near: 13, reach: 4, keep: `grow = step(0.4, (kind.x * 0.6 + kind.y) * trod) * smoothstep(1.4, 2.8, path) * ${patch(19, 0.065, 0.42)};`, size: `(0.55 + 0.9 * r.w) * ${lower}`, tint: 'diffuseColor.rgb *= vec3(0.62, 0.86, 0.60);' },
+  // fallen branches and pieces of bark
+  { model: 'branches', cell: 18, each: 0.42, near: 12, reach: 3, keep: `grow = step(0.4, kind.y * mix(1.0, trod, 0.6)) * ${patch(20, 0.09, 0.30)};`, size: '0.45 + 1.15 * r.w * r.w', tint: 'diffuseColor.rgb *= vec3(1.25, 1.12, 0.95);' },
+  { model: 'bark', cell: 12, each: 0.75, near: 6, reach: 3, keep: `grow = step(0.4, kind.y * mix(1.0, trod, 0.4)) * ${patch(21, 0.12, 0.30)};`, size: '0.14 + 0.30 * r.w', tint: 'diffuseColor.rgb *= vec3(1.1, 0.95, 0.80);' },
 ];
 
 // The vertex work that all species share: find the spot, skip it if it can't be seen, stand the plant there.
@@ -198,7 +227,7 @@ const plantBody = ({ keep, size, near, cell, reach }, card) => /* glsl */`{
   }
 }`;
 export function makeUndergrowth({ scene, renderer, models, drawOnce }) {
-  const COLUMNS = 8, ROWS = 7, SIDE = 256, atlas = new THREE.WebGLRenderTarget(COLUMNS * SIDE, ROWS * SIDE, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, samples: 4, type: THREE.HalfFloatType });
+  const COLUMNS = 9, ROWS = 9, SIDE = 256, atlas = new THREE.WebGLRenderTarget(COLUMNS * SIDE, ROWS * SIDE, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, samples: 4, type: THREE.HalfFloatType });
   atlas.texture.anisotropy = 4;
   const stage = new THREE.Scene(); let cells = 0;
   // Two crossed cards.

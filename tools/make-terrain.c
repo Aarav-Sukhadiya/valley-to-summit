@@ -97,7 +97,7 @@ static float land(float x, float z) {
   w = mix(w, w * 0.62f + 20, smooth(z, -760, -380) * (1 - smooth(d, 500, 1100)));      /* low enough for the morning sun */
   w += 90 * (1 - ridge) * (1 - peak) * (1 - smooth(z, -900, -600)) * bump(d, 330, 700, 300);                         /* walls along the way */
   float inner = 14 + 34 * valley + 95 * glacier + 60 * basin - 10 * ridge, outer = 400 + 260 * valley - 170 * ridge + 260 * peak;
-  if (real < -1945) h = 648;
+  if (real < -1958) h = 662;
   if (real > 60) { h = 6; d = fabsf(x) * (1 + off * (0.42f * noise(x / 300, real / 300, 402) + 0.16f * noise(x / 110, real / 110, 403))); w = mix(w, w * 0.45f, smooth(real, 60, 500)); }      /* the valley runs on behind the start, so the morning sun gets in */
   float t = clampf((d - inner) / (outer - inner), 0, 1);
   float shape = mix(t * t * (3 - 2 * t), 1 - powf(1 - t, 2.1f), fmaxf(ridge, peak));    /* ridge and summit fall away at once, valleys rise slowly */
@@ -191,6 +191,10 @@ static float finish(float x, float z, float h, float steep, float *glacierMask) 
   h = mix(level - 0.15f + 0.012f * d * d + 0.25f * noise(x / 3.5f, z / 3.5f, 351) * smooth(d, 1, 4), h, 1 - bump(z, -1636, -1562, 14) * (1 - smooth(d, 10, 17)));
   /* a level shelf for the high camp */
   h = mix(497.4f + 0.2f * noise(x / 4, z / 4, 350), h, smooth(hypotf(x - 4.5f, z + 1807), 10, 21));
+  /* the summit: one small top, with sharp ridges running down from it and nothing higher around */
+  { float *top1 = route[routes - 1], sx1 = x - top1[0], sz1 = z - top1[2], far1 = hypotf(sx1, sz1), way = atan2f(sz1, sx1), ribs1 = powf(0.5f + 0.5f * cosf(way * 3 + 0.5f + 0.5f * noise(x / 30, z / 30, 610)), 2);
+    float fall = 1.0f * far1 * smooth(far1, 3.0f, 15) * mix(0.95f, 0.42f, ribs1), cone = top1[1] - 0.0f - fall + 2.4f * (ridged(x / 13, z / 13, 4, 620) - 0.45f) * smooth(far1, 5, 16);
+    float mine = smooth(d, 2.5f, 7); if (far1 < 160) h = mix(mix(h, mix(fminf(h, cone), cone, 1 - smooth(far1, 20, 55)), mine), h, smooth(far1, 60, 150)); { float most = top1[1] - 0.12f * far1 + 500 * smooth(far1, 130, 420); if (far1 > 6 && h > most) h = most; } }
   /* the river bed */
   float wl, at, rd = beside(river, rivers, x, z, &wl, &at), w = riverWidth(at) * (1 + 0.16f * noise(x / 34, z / 34, 340)) + 1.2f * noise(x / 9, z / 9, 341);
   if (r > falls[2] - 4 || z > falls[1]) { float bed = wl - 2.4f * (1 - smooth(rd, w * 0.30f, w)) + 0.9f * smooth(rd, w, w + 5) + 0.5f * noise(x / 6, z / 6, 342) * smooth(rd, w * 0.4f, w * 0.8f) * (1 - smooth(rd, w, w + 4)); if (at < 4 || at > 5) h = mix(bed, h, smooth(rd, w + 1, w + 13 + 9 * smooth(at, 9, 12))); }

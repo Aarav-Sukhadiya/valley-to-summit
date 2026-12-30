@@ -12,7 +12,9 @@ import { makeForest, makeUndergrowth } from './plants.js';
 import { makeFalls, makeLake, makeRiver } from './water.js';
 import { Clouds } from './clouds.js';
 import { CAVE, makeIce } from './ice.js';
-import { makeCamp } from './camp.js';
+import { CAMP, makeCamp } from './camp.js';
+import { makeClimbers } from './climbers.js';
+import { makeIbex, makeWeather } from './weather.js';
 import { makeBirds, makeButterflies, makePollen, makeSnow } from './life.js';
 import { chooseDetail, chooseShadows, plain, scatter } from './lod.js';
 import { makeMoments } from './moments.js';
@@ -46,10 +48,10 @@ async function surface(name) {
   return { map, normalMap };
 }
 const MODELS = ['spruce', 'fir', 'pine', 'grass-broad', 'grass-seed', 'dandelion', 'celandine', 'ursinia', 'empodium', 'heliophila', 'sorrel', 'nettle', 'dock', 'herb', 'fern', 'willow', 'periwinkle', 'heath',
-  'rocks', 'stones', 'boulder2', 'boulder3', 'namaqualand_boulder_04', 'log2', 'stump2', 'roots', 'stool', 'pot', 'thermos', 'lantern'];
+  'rocks', 'stones', 'boulder2', 'boulder3', 'namaqualand_boulder_04', 'log2', 'stump2', 'roots', 'stool', 'pot', 'thermos', 'lantern', 'bush', 'bush-tall', 'bush-upright', 'bush-bright', 'branches', 'bark'];
 const models = {};
-const [grass, dirt, rock, bark, scree, snowNormal, needles] = await Promise.all([
-  surface('leafy_grass'), surface('forest_ground_04'), surface('cliff'), surface('tree_bark_03'), texture('scree-color.webp', true), texture('snow_02-normal.webp'), texture('needles.webp', true),
+const [grass, dirt, rock, bark, scree, snowNormal, needles, screeNormal, prints] = await Promise.all([
+  surface('leafy_grass'), surface('forest_ground_04'), surface('cliff'), surface('tree_bark_03'), texture('scree-color.webp', true), texture('snow_02-normal.webp'), texture('needles.webp', true), texture('scree-normal.webp'), texture('snow_prints.webp'),
   ...MODELS.map(n => files.loadAsync(n + '.glb').then(g => { models[n] = g.scene; })),
 ]);
 needles.flipY = false; needles.wrapS = needles.wrapT = THREE.ClampToEdgeWrapping; needles.needsUpdate = true;
@@ -66,10 +68,13 @@ const drawn = [], drawOnce = draw => { drawn.push(draw); draw(); };
 renderer.domElement.addEventListener('webglcontextrestored', () => { drawn.forEach(draw => draw()); shade.update(renderer, shared.uSun.value, true); renderer.shadowMap.needsUpdate = true; });
 
 // ---------- Land, water, ice ----------
-const ground = makeGround({ grass, dirt, rock, scree, snowNormal }), lake = makeLake(), river = makeRiver(), falls = makeFalls();
+const ground = makeGround({ grass, dirt, rock, scree, snowNormal, screeNormal, prints }), lake = makeLake(), river = makeRiver(), falls = makeFalls();
 const stone = alpine(new THREE.MeshStandardMaterial({ color: 0x8d8a86, roughness: 0.95 }), { snow: 0.8, paint: 'diffuseColor.rgb *= 0.65 + 0.6 * noise3(vWorldP * 7.0);' });
-const camp = makeCamp({ stone, models });
-scene.add(makeSky(), ground.group, lake.lake, river, falls.group, makeIce(), camp.group);
+const camp = makeCamp({ stone, models }), ice = makeIce();
+scene.add(makeSky(), ground.group, lake.lake, river, falls.group, ice.group, camp.group);
+// Two people at the stove and one watching the sunset, besides those out on the mountain.
+const climbers = makeClimbers({ iceWall: ice.wall, camp: [{ x: CAMP.x - 0.20, z: CAMP.z + 3.92, turn: 1.32, does: 1, lift: 0.04 }, { x: CAMP.x + 1.37, z: CAMP.z + 3.82, turn: -1.2, does: 1, lift: 0.04 }, { x: CAMP.x - 3.4, z: CAMP.z - 0.6, turn: -1.9, does: 2 }] });
+scene.add(climbers.group, makeWeather(), makeIbex());
 const forest = makeForest({ scene, renderer, bark, needles, models, drawOnce });
 const undergrowth = makeUndergrowth({ scene, renderer, models, drawOnce });
 
@@ -144,13 +149,16 @@ withSeed(101, () => {
   spread(grey, spots(SCREE, () => { const [x, z] = beside(-960, -1445, 1.8, 95, 2.1); return dry(x, z, 1) && !blocksView(x, z) && steepness(x, z) < 1.5 && [x, z]; }, (x, z) => { let size = between(0.18, 0.8) + 4.2 * random() ** 9; if (!path(x, z, size)) size = 0.22; return standing(x, z, size, { sink: 0.2 }); }));
   spread(grey, spots(120, () => { const [x, z] = beside(-1690, -1925, 6, 42); return steepness(x, z, 3) < 1.2 && Math.hypot(x - 5, z + 1808) > 13 && [x, z]; }, (x, z) => { const size = between(0.5, 1.6) + 2 * random() ** 4; return standing(x, z, path(x, z, size + 1) ? size : 0.25, { sink: 0.34 }); }));
 
+  // rocks that stick out of the glacier's edges, and small ones the ice has carried down
+  spread(grey, spots(150, () => { const [x, z] = beside(-1440, -1700, 5, 60, 1.3); return (z > CAVE.from + 14 || z < CAVE.to - 14) && steepness(x, z, 3) < 1.2 && !blocksView(x, z) && [x, z]; }, (x, z) => { const size = between(0.25, 1.1) + 3.4 * random() ** 5; return standing(x, z, path(x, z, size + 1) ? size : 0.25, { sink: 0.34 }); }));
+
   // fallen trees and roots
   spread(of(greyed(0.8, 0.8, 0.8), 'log2'), spots(LOGS, () => { const [x, z] = beside(-170, -960, 4.5, 34, 1); return dry(x, z, 3) && steepness(x, z) < 0.7 && !blocksView(x, z) && [x, z]; }, (x, z) => standing(x, z, between(3.5, 7), { sink: 0.03, lean: 0.95 })));
   spread(of(greyed(0.8, 0.85, 0.9), 'stump2'), spots(STUMPS, () => { const [x, z] = beside(-190, -960, 3.2, 26, 1); return dry(x, z, 2) && !blocksView(x, z) && [x, z]; }, (x, z) => standing(x, z, between(1.4, 2.4), { sink: 0.10, lean: 0.6 })));
 
-  // The summit's own rock: a weathered outcrop breaking through the snow, crusted with rime on the windy side.
+  // The summit's own rock: weathered blocks breaking through the snow on its shoulders, crusted with rime on the windy side. All lower than the top itself.
   const rime = { snow: 1, paint: 'diffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(0.33))), diffuseColor.rgb, 0.15) * 0.85;', bump: '{ vec3 wn = normalize((vec4(normal, 0.0) * viewMatrix).xyz); float ice = smoothstep(0.05, 0.55, dot(wn, normalize(vec3(-0.55, 0.62, 0.55))) + 0.7 * (noise3(vWorldP * vec3(3.0, 9.0, 3.0)) - 0.5) + 0.4 * (noise3(vWorldP * 14.0) - 0.5)); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.84, 0.90, 0.97), ice * 0.92); }' };
-  const [, , sz] = [...route.getPoint(1)], top = [[1.6, -11.5, 5.4, 0.2], [4.2, -10.0, 3.8, 1.6], [-0.6, -12.6, 3.0, 2.9], [5.6, -13.0, 4.4, 4.2], [-1.4, -10.0, 1.3, 0.9], [1.8, -8.0, 1.0, 2.2], [6.6, -9.4, 1.8, 5.1]];
+  const [, , sz] = [...route.getPoint(1)], top = [[9.0, -6.0, 2.4, 0.2], [11.5, -9.0, 3.0, 1.6], [7.5, -11.0, 1.7, 2.9], [-9.5, -8.0, 2.2, 4.2], [-11.5, -4.0, 1.5, 0.9], [8.8, 3.5, 1.8, 2.2], [-8.0, 5.0, 1.3, 5.1]];
   spread(of(rime, 'boulder2', 'namaqualand_boulder_04', 'stones'), top.map(([dx, dz, size, turn]) => { const x = pathX(sz) + dx, z = sz + dz; dummy.position.set(x, groundHeight(x, z) - size * 0.17, z); dummy.rotation.set(0.15 * Math.sin(turn), turn, 0.25 * Math.cos(turn * 2)); dummy.scale.set(size, size * 1.15, size); dummy.updateMatrix(); return dummy.matrix.clone(); }));
 });
 
@@ -259,6 +267,7 @@ function frame(ms) {
   const wide = Math.cos(Math.atan(Math.tan(camera.fov * Math.PI / 360) * camera.aspect));
   forest.follow(x, z, ahead.x, ahead.z, wide); undergrowth.follow(x, z, ahead.x, ahead.z, wide);
   river.follow(z);
+  climbers.uLamps.value = Math.max(shared.uStars.value, camp.uLamp.value * 0.7); climbers.move(time);
   birds.move(time, moments.now.eagle, moments.pass, moments.flock);
 
   // The shadow area travels with the camera, in whole steps so shadows don't shimmer.

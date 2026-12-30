@@ -49,6 +49,7 @@ function scoop(x, y, z) {
   return Math.min(1, (b - a) * 1.6);   // 0 on the sharp ridge between two scoops, 1 in the middle of one
 }
 
+import { WALL } from './climbers.js';
 export function makeIce() {
   const group = new THREE.Group(), material = alpine(new THREE.MeshStandardMaterial({ roughness: 0.4, side: THREE.DoubleSide }), iceLook);
   // The cave: one skin that runs in through the tunnel and back over the top.
@@ -95,7 +96,7 @@ export function makeIce() {
   withSeed(77, () => {
     for (let tries = 0, made = 0; made < 95 && tries < 4000; tries++) {
       const z = between(-1705, -1435), side = random() < 0.5 ? -1 : 1, x = pathX(z) + side * (9 + random() ** 1.5 * 85), y = groundHeight(x, z), size = between(1.4, 4.2) + 4.5 * random() ** 5;
-      if (toPath(x, z) < size * 1.1 + 5 || (z < CAVE.from + 18 && z > CAVE.to - 18 && Math.abs(x - pathX(z)) < 30)) continue;
+      if (toPath(x, z) < size * 1.1 + 5 || (z < CAVE.from + 18 && z > CAVE.to - 18 && Math.abs(x - pathX(z)) < 30) || Math.hypot(x - pathX(z) - WALL.x, z - WALL.z) < 13) continue;
       const g = mergeVertices(new THREE.BoxGeometry(1, 1, 1, 9, 13, 9).deleteAttribute('uv').deleteAttribute('normal')), at = g.attributes.position, tall = between(0.9, 2.3), o = random() * 100, v = new THREE.Vector3();
       for (let i = 0; i < at.count; i++) {
         v.fromBufferAttribute(at, i); const round = v.clone().normalize().multiplyScalar(0.62); v.lerp(round, 0.38);
@@ -105,11 +106,14 @@ export function makeIce() {
       g.rotateY(random() * 6.28); g.rotateX(between(-0.24, 0.24)); g.scale(size, size, size); g.translate(x, y + size * tall * 0.24, z); g.computeVertexNormals(); extras.push(withLight(g, 0.0, 0.5)); made++;
     }
   });
+  // One tall block with a steep face towards the trail, for the ice climber.
+  const wallShape = mergeVertices(new THREE.BoxGeometry(1, 1, 1, 20, 30, 20).deleteAttribute('uv').deleteAttribute('normal')); { const at = wallShape.attributes.position, x = pathX(WALL.z) + WALL.x, y = groundHeight(x, WALL.z), S = WALL.size; for (let i = 0; i < at.count; i++) { let vx = at.getX(i), vy = at.getY(i), vz = at.getZ(i); const l = Math.hypot(vx, vy, vz), f = 1 - 0.30 * smoothstep(l, 0.5, 0.86), n1 = noise(vx * 2.2 + 5, vy * 2.2, vz * 2.2), n2 = noise(vx * 7, vy * 3 + 8, vz * 7); vx = vx * f * (1 - vy * 0.22) + n1 * 0.05 + n2 * 0.022; vz = vz * f * 1.5 * (1 - vy * 0.25) + n1 * 0.08; at.setXYZ(i, x + vx * S, y + (vy * f + 0.42) * S * 1.9, WALL.z + vz * S); } wallShape.computeVertexNormals(); }
+  const wall = new THREE.Mesh(withLight(wallShape, 0.0, 0.5), material); wall.castShadow = wall.receiveShadow = true; group.add(wall);
   const rest = new THREE.Mesh(mergeGeometries(extras), material); rest.castShadow = rest.receiveShadow = true; group.add(rest);
   // Daylight falling through the thin roof.
   const foot = groundHeight(pathX(THIN), THIN), beam = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 3.0, 8.5, 32, 1, true).translate(pathX(THIN) + 0.4, foot + 4, THIN), new THREE.ShaderMaterial({ uniforms: shared, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
     vertexShader: 'varying vec3 vP, vN; varying float vH; void main() { vP = position; vN = normal; vH = uv.y; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }',
     fragmentShader: `varying vec3 vP, vN; varying float vH; ${airGLSL} void main() { float soft = pow(abs(dot(normalize(vP - uEye), normalize(vN))), 2.0); gl_FragColor = vec4(vec3(0.35, 0.75, 0.95) * soft * vH * (0.6 + 0.6 * noise3(vP * vec3(1.2, 0.3, 1.2) + uTime * 0.12)) * 0.13 * (uSkyLight.b + 0.3) * smoothstep(2.0, 9.0, distance(vP, uEye)), 1.0); }` }));
   beam.renderOrder = 5; group.add(beam);
-  return group;
+  return { group, wall };
 }

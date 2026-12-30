@@ -137,7 +137,7 @@ export const toRiver = (x, z) => { const { d, wide } = beside(riverLine, x, z); 
 export const inLake = (x, z, extra = 0) => Math.hypot((x - LAKE.x) / (LAKE.rx + extra), (z - LAKE.z) / (LAKE.rz + extra)) < 1.03;
 export function pathX(z) { let i = 0; while (i < pathLine.length - 2 && pathLine[i + 1][2] > z) i++; const p = pathLine[i], q = pathLine[i + 1]; return lerp(p[0], q[0], clamp((z - p[2]) / (q[2] - p[2]), 0, 1)); }
 // True where a tree would stand in front of something worth seeing: [from x, from z, to x, to z, half width at the far end]
-const SIGHTS = [[0, 30, 10, -235, 48], [8, -120, 30, -235, 26], [-6, -500, 62, -575, 44], [-32, -735, -40, -1010, 40], [-104, -930, 60, -800, 26], [-47, -1050, 12, -850, 62]];
+const SIGHTS = [[0, 30, 10, -235, 48], [8, -120, 30, -235, 26], [-6, -500, 62, -575, 44], [-32, -735, -40, -1010, 40], [-104, -930, 60, -800, 26], [-47, -1050, 12, -850, 62], [-47, -1056, -24, -1000, 38]];
 export const blocksView = (x, z) => SIGHTS.some(([x1, z1, x2, z2, wide]) => {
   const dx = x2 - x1, dz = z2 - z1, l = Math.hypot(dx, dz), along = ((x - x1) * dx + (z - z1) * dz) / l, across = Math.abs((x - x1) * dz - (z - z1) * dx) / l;
   return along > -4 && along < l * 1.1 && across < 4 + wide * along / l;

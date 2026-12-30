@@ -19,6 +19,8 @@ Stay at a viewpoint for a few seconds and something happens there. Add `?calm` t
 - `plants.js`: trees, and the grasses, flowers, ferns and shrubs (`SPECIES`: how many, how tall and where each grows)
 - `water.js`: the lake, river and falls
 - `clouds.js`: the cloud layer and the morning mist
+- `climbers.js`: climbers, ropes, ladders and gear
+- `weather.js`: blowing snow, avalanches and the ibex on the ridge
 - `ice.js`, `camp.js`, `life.js`: the glacier's ice cave; the camp and the cairns along the trail; birds, butterflies, snow and pollen
 - `main.js`: rocks, logs and stumps (amounts at the top), and everything put together
 - `world.js`: the land's height and the route

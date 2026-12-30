@@ -19,7 +19,7 @@ export const STOPS = [
   { z: -1490, look: [-46, 352, -1572], title: 'The glacier', text: 'It looks still, but it moves about a hand’s width every day.' },
   { z: -1603, look: [-14, 377.5, -1640], title: 'Inside the ice', text: 'Only blue light makes it through. This snow fell centuries ago.' },
   { z: -1798, look: [4.9, 500.2, -1807.5], title: 'High camp', text: 'Two tents behind a wall of snow, something warm on the stove, and the clouds closing below.' },
-  { z: -1945, look: [-60, 730, -2170], title: 'The summit', text: 'There is nowhere higher to go. Stay a while and watch the sky.' },
+  { z: -1958, look: [-52, 692, -2158], title: 'The summit', text: 'There is nowhere higher to go. Stay a while and watch the sky.' },
 ];
 
 const { clamp, lerp, smoothstep } = THREE.MathUtils;

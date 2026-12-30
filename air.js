@@ -45,11 +45,11 @@ export function dayAt(z) {
 const MOON = new THREE.Vector3(0.55, 0.62, 0.72).normalize();
 
 // How far each spot is from the path (red: 0 to 1 for 0 to 8 metres) and from the river's edge (green: 0 is 8 metres into the water, 0.25 the
-// edge, 1 is 24 metres away), so the ground can show a trail and gravel, and plants can keep off both.
+// edge, 1 is 24 metres away). Blue: metres to the right of the path, -8 to 8. So the ground can show a trail and gravel, and plants can keep off both.
 function pathPicture() {
-  const w = 160, h = 1050, data = new Uint8Array(w * h * 2);
-  for (let j = 0; j < h; j++) { const z = -2000 + (j + 0.5) * 2, middle = pathX(z); for (let i = 0; i < w; i++) { const x = -160 + (i + 0.5) * 2; const o = (j * w + i) * 2; data[o] = Math.abs(x - middle) > 30 ? 255 : Math.min(255, toPath(x, z) / 8 * 255); data[o + 1] = z < -760 || x < -20 ? 255 : clamp((toRiver(x, z) + 8) / 32, 0, 1) * 255; } }
-  const t = new THREE.DataTexture(data, w, h, THREE.RGFormat);
+  const w = 160, h = 1050, data = new Uint8Array(w * h * 4);
+  for (let j = 0; j < h; j++) { const z = -2000 + (j + 0.5) * 2, middle = pathX(z); for (let i = 0; i < w; i++) { const x = -160 + (i + 0.5) * 2; const o = (j * w + i) * 4; data[o + 2] = clamp((x - middle) / 16 + 0.5, 0, 1) * 255; data[o + 3] = 255; data[o] = Math.abs(x - middle) > 30 ? 255 : Math.min(255, toPath(x, z) / 8 * 255); data[o + 1] = z < -760 || x < -20 ? 255 : clamp((toRiver(x, z) + 8) / 32, 0, 1) * 255; } }
+  const t = new THREE.DataTexture(data, w, h, THREE.RGBAFormat);
   t.minFilter = t.magFilter = THREE.LinearFilter; t.unpackAlignment = 1; t.needsUpdate = true;
   return t;
 }
@@ -65,10 +65,13 @@ export const shared = {
 };
 
 // ---------- GLSL ----------
-export const airGLSL = /* glsl */`
-  uniform vec3 uEye, uSun, uSunset, uLight, uTop, uLow, uGlow, uSkyLight; uniform float uHaze, uTime;
+export const noiseGLSL = /* glsl */`
   float hash2(vec2 p) { uvec2 q = uvec2(ivec2(floor(p))); uint h = q.x * 374761393u + q.y * 668265263u; h = (h ^ (h >> 13)) * 1274126177u; h ^= h >> 16; return float(h & 0xffffffu) / 16777216.0; }      // whole numbers: fractions can round differently from cell to cell and leave visible edges
   float noise2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hash2(i), hash2(i + vec2(1, 0)), f.x), mix(hash2(i + vec2(0, 1)), hash2(i + vec2(1, 1)), f.x), f.y); }
+`;
+export const airGLSL = /* glsl */`
+  uniform vec3 uEye, uSun, uSunset, uLight, uTop, uLow, uGlow, uSkyLight; uniform float uHaze, uTime;
+${noiseGLSL}
   float fbm2(vec2 p) { float a = 0.5, t = 0.0; for (int i = 0; i < 5; i++) { t += a * noise2(p); a *= 0.5; p = mat2(1.6, 1.2, -1.2, 1.6) * p; } return t; }
   float hash3(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
   float noise3(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -193,30 +196,43 @@ export function makeSky() {
     vertexShader: 'varying vec3 vDir; void main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
     fragmentShader: /* glsl */`
       varying vec3 vDir; uniform float uStars, uAurora, uMeteor; uniform vec3 uMoon; ${airGLSL}
+      // Four sizes of star, from a few bright ones to a fine dust that is thickest along the Milky Way.
+      vec3 starTint(float t) { return t < 0.18 ? vec3(1.0, 0.62, 0.36) : t < 0.45 ? vec3(1.0, 0.88, 0.72) : t < 0.8 ? vec3(0.92, 0.95, 1.0) : vec3(0.62, 0.76, 1.0); }
       vec3 stars(vec3 d) {
-        vec3 sum = vec3(0.0);
-        for (int k = 0; k < 3; k++) {
-          float n = 90.0 + float(k) * 95.0; vec3 p = d * n, c = floor(p); float h = hash3(c + float(k) * 17.0);
-          if (h > 0.962) { vec3 o = vec3(hash3(c + 3.1), hash3(c + 5.7), hash3(c + 9.2)) * 0.6 + 0.2; float r = length(p - c - o), b = pow((h - 0.962) / 0.038, 5.0);
-            sum += mix(vec3(1.0, 0.82, 0.62), vec3(0.68, 0.82, 1.0), hash3(c + 1.3)) * smoothstep(0.20 + 0.12 * b, 0.0, r) * (0.10 + 2.6 * b) * (0.8 + 0.2 * sin(uTime * (1.5 + 3.0 * h) + h * 400.0)); }
+        const vec3 POLE = vec3(0.897, -0.349, -0.270), ONE = vec3(-0.251, 0.100, -0.963), TWO = vec3(0.363, 0.932, 0.002);      // which way the Milky Way runs: up from the horizon in front of the summit
+        float off = dot(d, POLE), round = atan(dot(d, TWO), dot(d, ONE)); vec2 q = vec2(round * 2.2, off * 5.0);
+        vec2 bent = vec2(fbm2(q * 1.7 + 3.0), fbm2(q * 1.7 + 17.0)) - 0.5; float core = exp(-pow((round - 0.55) / 0.55, 2.0)), wide = 13.0 - 6.0 * core;
+        float band = exp(-off * off * wide), cloud = fbm2(q * vec2(1.5, 2.2) + bent * 1.6 + 4.0), fine = fbm2(q * vec2(6.0, 8.0) + bent * 3.0 + 9.0);
+        float lane = abs(off + 0.035 + (fbm2(q * vec2(1.3, 0.6) + 31.0) - 0.5) * 0.30), dust = smoothstep(0.16, 0.0, lane + (fbm2(q * vec2(3.4, 4.6) + bent * 2.0 + 21.0) - 0.42) * 0.42) * (0.55 + 0.45 * core);
+        vec3 sum = mix(vec3(0.30, 0.38, 0.62), vec3(0.86, 0.68, 0.50), core * exp(-off * off * 40.0)) * band * (0.25 + 1.3 * cloud * cloud + 0.8 * fine * cloud) * (0.11 + 0.17 * core) * (1.0 - 0.74 * dust);
+        sum += vec3(0.75, 0.14, 0.26) * smoothstep(0.66, 0.86, fbm2(q * 3.1 + 47.0)) * band * 0.10 * (1.0 - dust);      // red clouds of glowing gas
+        for (int k = 0; k < 4; k++) {
+          float K = float(k), n = 62.0 + K * K * 52.0 + K * 34.0; vec3 p = d * n, c = floor(p); float h = hash3(c + K * 17.0), few = (k == 0 ? 0.985 : k == 1 ? 0.975 : 0.955 - 0.10 * band * (1.0 - dust));
+          if (h > few) { vec3 o = vec3(hash3(c + 3.1), hash3(c + 5.7), hash3(c + 9.2)) * 0.5 + 0.25; vec3 to = p - normalize(c + o) * n; float r = length(to) / n * 620.0, b = pow((h - few) / (1.0 - few), k == 0 ? 2.0 : 4.0);
+            if (dot(normalize(c + o) * n - c - 0.5, vec3(1.0)) > 9.0) continue;
+            float twinkle = 0.78 + 0.22 * sin(uTime * (2.0 + 5.0 * hash3(c + 1.9)) + h * 900.0) * smoothstep(0.9, 0.2, d.y), bright = (k == 0 ? 0.9 + 3.6 * b : 0.13 + (1.9 - 0.4 * K) * b) * twinkle;
+            vec3 tone = starTint(hash3(c + 1.3)); sum += tone * bright * exp(-r * r * (k == 0 ? 2.2 : 3.6)); if (k == 0) sum += tone * b * 0.055 * exp(-r * 0.55); }
         }
-        // the Milky Way
-        vec3 axis = normalize(vec3(0.72, 0.42, 0.30)); float off = dot(d, axis), cloud = fbm2(vec2(atan(d.y, d.z) * 3.2, off * 7.0) + 4.0), dark = fbm2(vec2(atan(d.y, d.z) * 6.0, off * 15.0) + 11.0);
-        sum += vec3(0.42, 0.46, 0.62) * exp(-off * off * 16.0) * smoothstep(0.25, 0.8, cloud) * smoothstep(0.68, 0.36, dark) * 0.16;
+        vec3 g = d - normalize(vec3(-0.62, 0.46, -0.64)); vec2 e = vec2(dot(g, normalize(vec3(0.72, 0.30, -0.48))), dot(g, normalize(vec3(-0.30, 0.83, 0.30)))); sum += vec3(0.62, 0.60, 0.66) * 0.16 * exp(-length(e * vec2(38.0, 115.0)) * 1.5);      // the nearest galaxy
         return sum;
       }
-      // Curtains of light: thin winding lines on layers stacked upwards, so they smear into tall folds.
+      // Curtains of light: long winding lines on many layers stacked upwards. Seen from below they become tall folds, made of fine
+      // rays that run up along them. Sharp and pink-edged at the bottom, green, then fading to violet and red high up.
       vec3 aurora(vec3 d) {
-        if (d.y < 0.03) return vec3(0.0);
-        vec3 sum = vec3(0.0); float jitter = hash2(gl_FragCoord.xy) ;
-        for (int i = 0; i < 34; i++) {
-          float h = (float(i) + jitter) / 34.0, t = (1.0 + h * 1.15) / (d.y + 0.16); vec2 p = d.xz * t * 0.62; p.y += uTime * 0.012;
-          float bend = noise2(p * 0.7 + uTime * 0.02) * 2.6 + noise2(p * 2.3 - uTime * 0.035) * 0.55;
-          float line = abs(sin(p.x * 0.9 + p.y * 1.35 + bend * 1.7)), sheet = smoothstep(0.20, 0.0, line) * (0.35 + 0.65 * noise2(vec2(p.x * 9.0 + bend * 3.0, p.y * 2.0 + uTime * 0.25)));
-          float where = smoothstep(0.16, 0.50, noise2(p * 0.42 + 21.0 + uTime * 0.01));
-          sum += mix(mix(vec3(0.10, 1.0, 0.42), vec3(0.08, 0.72, 0.78), smoothstep(0.1, 0.5, h)), vec3(0.62, 0.16, 0.85), smoothstep(0.4, 1.0, h)) * sheet * where * exp(-h * 2.6) * smoothstep(0.0, 0.06, h);
+        if (d.y < 0.02) return vec3(0.0);
+        const int LAYERS = 60; vec3 sum = vec3(0.0); float jitter = hash2(gl_FragCoord.xy);
+        for (int i = 0; i < LAYERS; i++) {
+          float h = (float(i) + jitter) / float(LAYERS); h *= mix(0.55, 1.0, h); float t = (1.0 + h * 1.35) / (d.y + 0.15); vec2 p = d.xz * t * 0.62; p.y += uTime * 0.012;
+          vec2 w = p + 0.55 * (vec2(noise2(p * 0.9 + uTime * 0.020), noise2(p * 0.9 + 7.0 - uTime * 0.017)) - 0.5) + 0.16 * (vec2(noise2(p * 3.1 - uTime * 0.05), noise2(p * 3.1 + 19.0 + uTime * 0.045)) - 0.5);
+          float bend = noise2(w * 0.7) * 2.6, across = w.x * 0.9 + w.y * 1.35 + bend * 1.7, along = w.x * 1.35 - w.y * 0.9 + bend, line = abs(sin(across));
+          float wall = smoothstep(0.105, 0.0, line) + 0.16 * smoothstep(0.55, 0.0, line);
+          float rays = 0.25 + 0.95 * pow(noise2(vec2(along * 8.0, uTime * 0.30 + across)), 1.6) + 0.55 * pow(noise2(vec2(along * 27.0 + uTime * 0.25, uTime * 0.55)), 2.0), surge = 0.55 + 0.9 * noise2(vec2(along * 0.8 - uTime * 0.22, floor(across / 3.14159 + 0.5) * 3.7));
+          float where = smoothstep(0.20, 0.52, noise2(p * 0.42 + 21.0 + uTime * 0.01)), high = exp(-h * (3.4 - 1.5 * rays)) * smoothstep(0.0, 0.025, h);
+          vec3 hue = mix(vec3(0.12, 1.0, 0.40), vec3(0.10, 0.66, 0.72), smoothstep(0.10, 0.34, h)); hue = mix(hue, vec3(0.50, 0.17, 0.86), smoothstep(0.26, 0.62, h)); hue = mix(hue, vec3(0.80, 0.10, 0.28), smoothstep(0.60, 1.0, h) * 0.8);
+          hue = mix(vec3(1.0, 0.26, 0.62), hue, smoothstep(0.012, 0.055, h + 0.03 * (1.0 - surge)));
+          sum += hue * wall * rays * surge * where * high;
         }
-        return sum * 0.105 * smoothstep(0.03, 0.22, d.y);
+        sum *= 0.105 * smoothstep(0.02, 0.18, d.y); return sum / (1.0 + 0.85 * max(sum.g, max(sum.r, sum.b)));      // a fold seen edge-on stays green instead of burning out to white
       }
       void main() {
         vec3 d = normalize(vDir), c = skyColor(d); float toSun = dot(d, uSun);
@@ -262,7 +278,7 @@ export function setDay(z, { sun, soft, renderer, shade }, extra = {}) {
   u.uSkyLight.value.fromArray(day.sky);
   const green = u.uAurora.value;
   sun.color.setRGB(...u.uLight.value.toArray()); sun.intensity = 1;
-  soft.color.setRGB(day.sky[0] + 0.004 * green, day.sky[1] + 0.05 * green, day.sky[2] + 0.02 * green); soft.groundColor.setRGB(...day.earth); soft.intensity = Math.PI * 0.55;
+  soft.color.setRGB(day.sky[0] + 0.004 * green, day.sky[1] + 0.085 * green, day.sky[2] + 0.04 * green); soft.groundColor.setRGB(...day.earth); soft.intensity = Math.PI * 0.55;
   renderer.toneMappingExposure = day.exposure;
   shade.update(renderer, u.uSun.value);
   return day;

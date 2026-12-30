@@ -8,7 +8,7 @@ A scroll-driven three.js scene: the camera walks from a valley up to a summit wh
 
 `./start.sh [port]` serves the folder without caching, reloads the open page when a file changes, and opens the browser (default port 8084). No build step, linter or tests: plain ES modules, checked by looking at the page and its console. three.js 0.188.0 comes from a CDN through the import map in `index.html`.
 
-Address options: `?stats` puts `stats.renderer.info`, `stats.camera` and `__stops` (scroll fraction of each viewpoint) on `window`; `?sharp` keeps full resolution; `?calm` turns the moments off. Expect 5 to 10 million triangles per frame.
+Address options: `?stats` puts `stats.renderer.info`, `stats.camera` and `__stops` (scroll fraction of each viewpoint) on `window`; `?sharp` keeps full resolution; `?calm` turns the moments off. Expect 5 to 12 million triangles per frame.
 
 ## The land
 
@@ -19,7 +19,7 @@ Address options: `?stats` puts `stats.renderer.info`, `stats.camera` and `__stop
 - `groundHeight(x, z)` in `world.js`, `heightGLSL` beside it and `sample()` in C are the same cubic B-spline. Keep them in step, along with the map sizes.
 - `rounded()` in `world.js` and `curve()` in C are the same curve through the route's points.
 
-The journey runs towards negative z, from z = 60 to -1945. Route heights are ground heights; the camera adds `EYE`.
+The journey runs towards negative z, from z = 60 to -1958, which is the highest point of the summit (`finish()` in the C program keeps everything around it lower). Route heights are ground heights; the camera adds `EYE`.
 
 ## Light and air (`air.js`)
 
@@ -34,9 +34,14 @@ The journey runs towards negative z, from z = 60 to -1945. Route heights are gro
 ## Drawing
 
 - `ground.js`: nine rings of squares that follow the camera, displaced in the vertex shader. `groundKind()` decides grass, woods, rock and snow; grass and flowers use it too.
-- Trees (`makeForest`): two versions by distance (`TREE_LEVELS`), then one instanced picture each. `forest.follow()` refills them as the camera moves.
+- Trees (`makeForest`): two versions by distance, then a picture each. Over the distances in `FADE` one version dissolves into the next: both are drawn, and `vShow` shares the pixels between them. `forest.follow()` must list a tree at both levels for that whole stretch, and `MOST` must have room, or trees turn see-through.
+- The tree pictures (8 sides, colour plus facing) are baked from the simpler version with the same cut-off, tint and normals. Change the needles' look and the bake together, or trees change colour as you approach.
 - Small plants (`makeUndergrowth`): each entry in `SPECIES` is a pattern that wraps around the camera, placed in the vertex shader; its `keep` code decides where it grows. Real scans up to `near` metres, crossed pictures from an atlas drawn at startup beyond that.
-- `water.js`: the river is a `Reflector` moved by `river.follow(z)`. The falls take their edge from `groundHeight()`, so they fit the land after `route.json` changes. The rainbow is a 42 degree circle around the point opposite the sun as seen from the camera, so it moves with the visitor; it depends on the sun's place in `DAY`.
+- The atlas in `plants.js` (`COLUMNS` x `ROWS`) needs one cell per picture; make it larger when `SPECIES` grows. Tree heights come in tiers (saplings to old giants) in the forest's placement code; `aLook.w` is the width factor, which the far pictures need too.
+- `climbers.js`: people, ropes, ladders and gear. One mesh for everyone; `aBone` and `aPose` drive a small skeleton in the vertex shader. `TEAMS` are the routes they walk (z, metres right of the trail), kept some way off the camera. `WALL` is the ice block that `ice.js` builds for the ice climber. No flags anywhere, by the owner's wish.
+- `weather.js`: snow blowing off peaks and over the ground, avalanches (one every 71 s per place) and the ibex.
+- `ground.js`: `relief()` bends steep rock near the camera, in the picture only; `groundHeight()` doesn't know about it, so nothing should be placed on such steep rock. `uPath` holds distance, wear and the signed offset from the trail.
+- `water.js`: the river is a `Reflector` moved by `river.follow(z)`. Its pattern is carried downstream in two copies that fade into each other; only the river above the falls is hidden from below. The falls are sheets from back to front, the first one solid, each swelling in the vertex shader (`bulge`). They take their edge from `groundHeight()`, so they fit the land after `route.json` changes. The rainbow is a 42 degree circle around the point opposite the sun as seen from the camera, so it moves with the visitor; it depends on the sun's place in `DAY`.
 - `toRiver()` is metres from the water's edge, negative in the water. River points in `route.json` are `[x, y, z, half width]`.
 - Rocks, logs, stumps: `spread()` in `main.js` → `scatter()` in `lod.js`. Changing matrices afterwards does nothing.
 - Layer 1 holds things that are left out of the lake's reflection. The lake renders the scene a second time when it is in view.
