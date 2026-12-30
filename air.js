@@ -140,8 +140,10 @@ function swap(text, find, put) {
   if (!text.includes(find)) throw new Error(`three.js no longer contains: ${find.slice(0, 60)}`);      // better loud than quietly wrong
   return text.replace(find, () => put);
 }
-const lightChunk = swap(THREE.ShaderChunk.lights_fragment_begin, 'getDirectionalLightInfo( directionalLight, directLight );',
-  'getDirectionalLightInfo( directionalLight, directLight ); directLight.color *= mountainSun(vWorldP);');
+const SHADOW = 'getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] )';
+const lightChunk = swap(swap(THREE.ShaderChunk.lights_fragment_begin, 'getDirectionalLightInfo( directionalLight, directLight );',
+  'getDirectionalLightInfo( directionalLight, directLight ); directLight.color *= mountainSun(vWorldP);'),
+  SHADOW, `mix( 1.0, ${SHADOW}, 1.0 - smoothstep( 0.26, 0.49, max( abs( vDirectionalShadowCoord[ i ].x - 0.5 ), abs( vDirectionalShadowCoord[ i ].y - 0.5 ) ) ) )`);      // so that shadows come up slowly as you walk towards them
 // sway: how far wind moves it (metres, at 1 m above its foot). snow: 0-1, settles on top above the snow line.
 // head/body: more vertex code, before main and after the shape is known (may change 'transformed').
 // top/paint/bump: more fragment code: before main; changes diffuseColor, may add to 'glow'; changes 'normal'.

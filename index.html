@@ -8,8 +8,17 @@
 <style>
   body { margin: 0; height: 5000vh; /* tour.js sets the exact height */ background: #1a2433; }
   canvas { position: fixed; inset: 0; display: block; }
-  #loading { position: fixed; inset: 0; z-index: 2; display: grid; place-items: center; padding: 2rem; text-align: center;
-             background: #1a2433; color: #e6e9f0; font: 1.1rem/1.5 system-ui, sans-serif; transition: opacity 1.2s; }
+  /* The climb, drawn from the real heights of the route. The trail fills as things load, and the day passes with it. */
+  #loading { --done: 0; position: fixed; inset: 0; z-index: 2; overflow: hidden; color: #eef1f8; font: 1rem/1.5 system-ui, sans-serif;
+             background: linear-gradient(#31466d, #8b86a4 42%, #e9b08d 74%); transition: opacity 1.4s, visibility 1.4s; }
+  #loading .night { position: absolute; inset: 0; opacity: var(--done); background: linear-gradient(#080d20, #17234a 48%, #3a3f78 74%); }
+  #loading svg, #loading .stage { position: absolute; left: 0; top: 14%; width: 100%; height: 62%; }
+  #loading polyline { fill: none; vector-effect: non-scaling-stroke; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+  #loading .walked { clip-path: inset(-5% calc(100% - (5% + 86% * var(--done))) -5% 0); }
+  #loading .walker { position: absolute; width: .8rem; height: .8rem; margin: -.4rem 0 0 -.4rem; border-radius: 50%; background: #fff; box-shadow: 0 0 0 .3rem rgb(255 255 255 / .25); }
+  #loading .foot { position: absolute; inset: 75.9% 0 0; padding: 0 clamp(1.25rem, 5vw, 4.5rem); background: #0d1526; }
+  #loading h1 { margin: 0; font-size: clamp(1.7rem, 4vw, 2.7rem); line-height: 1.1; font-weight: 600; letter-spacing: -.015em; }
+  #loading p { margin: .5rem 0 0; color: #b9c2d6; font-variant-numeric: tabular-nums; text-wrap: pretty; }
   #caption { position: fixed; z-index: 1; left: clamp(1.25rem, 5vw, 4.5rem); bottom: clamp(1.5rem, 9vh, 5.5rem); max-width: min(27rem, 72vw); pointer-events: none;
              color: #fff; font: 1.05rem/1.5 system-ui, sans-serif; text-shadow: 0 1px 3px rgb(10 16 28 / .75), 0 0 22px rgb(10 16 28 / .6);
              opacity: 0; transform: translateY(.75rem); transition: opacity .7s, transform .7s; }
@@ -27,8 +36,8 @@
   #stops span { position: absolute; right: 2.1rem; top: 50%; transform: translateY(-50%); white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .2s;
              color: #fff; font: .9rem system-ui, sans-serif; text-shadow: 0 1px 4px rgb(10 16 28 / .9); }
   #stops button:hover span, #stops button:focus-visible span { opacity: 1; }
-  @media (prefers-reduced-motion: reduce) { #caption, #stops * { transition: none; } }
-  #loading.done { opacity: 0; pointer-events: none; }
+  @media (prefers-reduced-motion: reduce) { #caption, #stops *, #loading { transition: none; } }
+  #loading.done { opacity: 0; visibility: hidden; pointer-events: none; }
 </style>
 <script type="importmap">
 { "imports": {
@@ -40,10 +49,40 @@
 <body>
 <div id="caption"><h2></h2><p></p></div>
 <nav id="stops" aria-label="Viewpoints"></nav>
-<div id="loading">Loading…</div>
+<div id="loading">
+  <div class="night"></div>
+  <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
+    <path fill="#5d6a92" opacity=".55" d="M0 100V58l60-14 50 9 70-27 46 17 60-22 72 30 58-12 80-31 54 25 66-11 74-20 60 26 70-18 60 24 60-9 60 18v57z"/>
+    <path fill="#33446c" opacity=".8" d="M0 100V76l90-13 70 8 90-22 60 13 88-9 82-24 60 17 70-30 80 22 70-13 90 27 80-8 70 14v42z"/>
+    <polygon fill="#0d1526" points="0,100 0,91.5 50,91.3 56,91.3 66,91.3 76,91.3 85,91.3 95,91.2 105,91.2 116,91.2 128,91.1 139,91.1 152,90.9 165,90.6 178,90.2 191,89.6 203,88.8 216,88.0 229,87.1 242,86.1 255,85.2 266,84.3 278,83.4 289,82.5 299,81.6 309,80.7 318,79.7 329,78.6 339,77.3 348,76.2 358,75.4 368,74.8 376,74.4 381,74.3 386,74.3 390,74.4 393,74.4 397,74.4 403,74.3 413,74.4 425,74.4 438,74.2 450,73.8 462,73.3 474,72.4 487,71.2 501,69.6 515,68.0 526,66.2 537,64.3 549,62.5 560,61.0 571,59.7 583,58.5 594,57.7 605,57.2 617,56.7 628,56.2 640,55.7 651,55.2 662,54.6 674,53.9 685,53.1 697,52.3 708,51.5 719,50.8 729,50.0 739,49.3 749,48.6 758,48.2 766,47.7 774,47.0 784,45.9 794,44.5 804,42.5 817,39.6 830,36.1 843,32.9 853,30.0 863,27.4 872,24.8 881,22.4 890,20.0 897,18.0 903,16.3 907,14.9 910,14.0 936,30 965,44 1000,52 1000,100"/>
+    <polyline stroke="#fff" opacity=".28" points="50,91.3 56,91.3 66,91.3 76,91.3 85,91.3 95,91.2 105,91.2 116,91.2 128,91.1 139,91.1 152,90.9 165,90.6 178,90.2 191,89.6 203,88.8 216,88.0 229,87.1 242,86.1 255,85.2 266,84.3 278,83.4 289,82.5 299,81.6 309,80.7 318,79.7 329,78.6 339,77.3 348,76.2 358,75.4 368,74.8 376,74.4 381,74.3 386,74.3 390,74.4 393,74.4 397,74.4 403,74.3 413,74.4 425,74.4 438,74.2 450,73.8 462,73.3 474,72.4 487,71.2 501,69.6 515,68.0 526,66.2 537,64.3 549,62.5 560,61.0 571,59.7 583,58.5 594,57.7 605,57.2 617,56.7 628,56.2 640,55.7 651,55.2 662,54.6 674,53.9 685,53.1 697,52.3 708,51.5 719,50.8 729,50.0 739,49.3 749,48.6 758,48.2 766,47.7 774,47.0 784,45.9 794,44.5 804,42.5 817,39.6 830,36.1 843,32.9 853,30.0 863,27.4 872,24.8 881,22.4 890,20.0 897,18.0 903,16.3 907,14.9 910,14.0"/>
+  </svg>
+  <svg class="walked" viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><polyline stroke="#ffd9a8" points="50,91.3 56,91.3 66,91.3 76,91.3 85,91.3 95,91.2 105,91.2 116,91.2 128,91.1 139,91.1 152,90.9 165,90.6 178,90.2 191,89.6 203,88.8 216,88.0 229,87.1 242,86.1 255,85.2 266,84.3 278,83.4 289,82.5 299,81.6 309,80.7 318,79.7 329,78.6 339,77.3 348,76.2 358,75.4 368,74.8 376,74.4 381,74.3 386,74.3 390,74.4 393,74.4 397,74.4 403,74.3 413,74.4 425,74.4 438,74.2 450,73.8 462,73.3 474,72.4 487,71.2 501,69.6 515,68.0 526,66.2 537,64.3 549,62.5 560,61.0 571,59.7 583,58.5 594,57.7 605,57.2 617,56.7 628,56.2 640,55.7 651,55.2 662,54.6 674,53.9 685,53.1 697,52.3 708,51.5 719,50.8 729,50.0 739,49.3 749,48.6 758,48.2 766,47.7 774,47.0 784,45.9 794,44.5 804,42.5 817,39.6 830,36.1 843,32.9 853,30.0 863,27.4 872,24.8 881,22.4 890,20.0 897,18.0 903,16.3 907,14.9 910,14.0"/></svg>
+  <div class="stage" aria-hidden="true"><div class="walker"></div></div>
+  <div class="foot"><h1>Valley to summit</h1><p role="status">Loading</p></div>
+</div>
 <script>
-  if (location.protocol === 'file:')
-    document.getElementById('loading').textContent = 'Run ./start.sh in this folder to open the scene. Browsers block 3D models in double-clicked files.';
+  // loading(share done, 0 to 1; what is happening)
+  {
+    const screen = document.getElementById('loading'), note = screen.querySelector('p'), walker = screen.querySelector('.walker');
+    const line = screen.querySelector('polyline').getAttribute('points').split(' ').map(p => p.split(',').map(Number));
+    let before = performance.now(), shown = 0, goal = 0, text = 'Loading', broken = false;
+    const draw = () => {
+      if (broken || screen.classList.contains('done')) return;
+      const now1 = performance.now(); shown += (goal - shown) * (1 - Math.exp((before - now1) / 160)); before = now1;
+      const x = 50 + 860 * shown, i = Math.max(1, line.findIndex(p => p[0] >= x)), [a, b] = [line[i - 1], line[i]];
+      screen.style.setProperty('--done', shown.toFixed(4));
+      walker.style.left = `${x / 10}%`; walker.style.top = `${a[1] + (b[1] - a[1]) * Math.min(1, Math.max(0, (x - a[0]) / (b[0] - a[0] || 1)))}%`;
+      const now = goal < 1 ? `${text}, ${Math.round(shown * 100)}%` : text; if (note.textContent !== now) note.textContent = now;
+      requestAnimationFrame(draw);
+    };
+    draw();
+    window.loading = (share, what) => { goal = Math.max(goal, share); text = what ?? text; };
+    const fail = message => { if (screen.classList.contains('done')) return; broken = true; note.textContent = message; };
+    if (location.protocol === 'file:') fail('Run ./start.sh in this folder to open the scene. Browsers block 3D models in double-clicked files.');
+    addEventListener('error', () => fail('The scene could not be loaded. Check your internet connection, then reload the page.'), true);
+    addEventListener('unhandledrejection', () => fail('The scene could not be loaded. Check your internet connection, then reload the page.'));
+  }
 </script>
 <script type="module" src="main.js"></script>
 </body>

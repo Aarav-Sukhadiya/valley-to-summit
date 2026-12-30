@@ -62,6 +62,8 @@ export function makeGround({ grass, dirt, rock, scree, snowNormal, screeNormal, 
       vec3 unpackN(vec4 t) { return t.xyz * 2.0 - 1.0; }
       // The relief of crags, too fine for the land's own shape: sharp ribs and ledges, in metres. Also says how deep in a crack a spot is.
       float crag(vec3 p) { float a = 0.55, t = 0.0, w = 1.0; p.y *= 0.55; p += 0.5 * vec3(noise3(p * 1.3), noise3(p * 1.3 + 5.0), noise3(p * 1.3 + 11.0)); for (int i = 0; i < 4; i++) { float n = 1.0 - abs(noise3(p) * 2.0 - 1.0); n *= n; t += a * n * w; w = clamp(n * 1.6, 0.3, 1.0); a *= 0.5; p = p.zxy * 2.13 + 7.7; } return t; }
+      // Turns a height (metres) that is known per pixel into a slope in the world.
+      vec3 slopeOf(float h, vec3 n) { vec3 a = dFdx(vWorldP), b = dFdy(vWorldP), r1 = cross(b, n), r2 = cross(n, a); float det = dot(a, r1); return (dFdx(h) * r1 + dFdy(h) * r2) * sign(det) / max(abs(det), 1e-5); }
       // Snow carved by the wind: low ridges that lie along it, steep on one side.
       float carved(vec2 p) { vec2 q = vec2(dot(p, vec2(0.86, 0.51)), dot(p, vec2(-0.51, 0.86))); q.y += 1.4 * noise2(q * vec2(0.22, 0.30)); float a = fract(q.y * 0.55 + noise2(q * vec2(0.30, 0.55)) * 1.5), edge = smoothstep(0.0, 0.72, a) * (1.0 - smoothstep(0.80, 1.0, a)); return edge * smoothstep(0.30, 0.68, noise2(q * vec2(0.16, 0.34) + 7.0)) + 0.35 * noise2(q * vec2(0.8, 3.4)); }
       // Two sizes of the same picture, so it doesn't visibly repeat.
@@ -73,6 +75,8 @@ export function makeGround({ grass, dirt, rock, scree, snowNormal, screeNormal, 
       vec4 kind = groundKind(p, vWorldP.y, gSlope, mask, rough); float onPath = uvPath(p), cut = reliefHere(length(gSlope), onPath, d);
       if (cut > 0.0) { float g = 0.35, h = relief(p); gSlope += cut * vec2(relief(p + vec2(g, 0.0)) - h, relief(p + vec2(0.0, g)) - h) / g; }
       vec3 n = normalize(vec3(-gSlope.x, 1.0, -gSlope.y));
+      // On bare slopes the bedrock breaks through the loose stones in patches, with gravel and thin turf between them.
+      float bare = (1.0 - kind.x) * (1.0 - kind.y) * (1.0 - kind.z) * smoothstep(195.0, 235.0, vWorldP.y) * step(5.0, onPath + 4.9), lumps = fbm2(p * 0.105 + 40.0) + 0.16 * (noise2(p * 0.9) - 0.5) + 0.22 * (smoothstep(0.35, 0.9, length(gSlope)) - 0.5), outcrop = bare * smoothstep(0.43, 0.49, lumps) * smoothstep(0.7, 2.2, onPath); kind.z = max(kind.z, outcrop);
       // rock from three sides, because it is steep
       vec3 w = pow(abs(n), vec3(5.0)); w /= w.x + w.y + w.z; vec3 q = vWorldP * 0.145, r = vWorldP.yzx * 0.021 + 0.37; r = r.zxy;
       vec3 stone = texture2D(tRock, q.zy).rgb * w.x + texture2D(tRock, q.xz).rgb * w.y + texture2D(tRock, q.xy).rgb * w.z;
@@ -80,15 +84,24 @@ export function makeGround({ grass, dirt, rock, scree, snowNormal, screeNormal, 
       vec3 v3 = vWorldP * 0.0052 + 0.61, huge = texture2D(tRock, v3.zy).rgb * w.x + texture2D(tRock, v3.xz).rgb * w.y + texture2D(tRock, v3.xy).rgb * w.z;
       stone = mix(stone, big, 0.40 + 0.35 * far); stone *= mix(1.0, 0.35 + 2.4 * dot(huge, vec3(0.33)), 0.75); float grey = dot(stone, vec3(0.4, 0.4, 0.2));
       // ribs and cracks of real rock, at two sizes
-      vec3 ribs = vec3(0.0); float hollow = 0.55, craggy = max(kind.z, 0.0);
+      vec3 ribs = vec3(0.0); float hollow = 0.55, craggy = max(kind.z, 0.0), pillar = 0.5, step1 = 0.5, chip = 0.5, cavity = 1.0;
       if (craggy > 0.02) {
         vec3 c1 = vWorldP * 0.040, c2 = vWorldP * 0.23; float e = 0.05, h0 = crag(c1); hollow = h0; ribs = vec3(crag(c1 + vec3(e, 0, 0)), crag(c1 + vec3(0, e, 0)), crag(c1 + vec3(0, 0, e))) - h0; ribs *= 0.95 / e * 0.60;
         if (d < 170.0) { float near1 = 1.0 - smoothstep(60.0, 170.0, d), k0 = crag(c2); ribs += (vec3(crag(c2 + vec3(e, 0, 0)), crag(c2 + vec3(0, e, 0)), crag(c2 + vec3(0, 0, e))) - k0) / e * 0.42 * near1; hollow = mix(hollow, hollow * 0.6 + k0 * 0.4, near1); }
+        // Pillars and ledges, seen from far off: a steep wall is split upright and stepped across.
+        float seen = (1.0 - smoothstep(500.0, 1300.0, d)) * smoothstep(0.55, 1.1, length(gSlope));
+        if (seen > 0.01) {
+          vec3 bent = vWorldP + 7.0 * (vec3(noise3(vWorldP * 0.035), noise3(vWorldP * 0.035 + 7.0), noise3(vWorldP * 0.035 + 15.0)) - 0.5);
+          pillar = crag(bent * vec3(0.105, 0.050, 0.105)); step1 = crag(bent * vec3(0.055, 0.52, 0.055) + 31.0); chip = crag(bent * vec3(0.36, 0.42, 0.36) + 11.0);
+          float fine = 1.0 - smoothstep(260.0, 700.0, d); vec3 lean = slopeOf(pillar * 5.0 + step1 * 2.0 + chip * 1.1 * fine, n); lean *= min(1.0, 2.6 / max(length(lean), 0.001)); ribs += lean * 0.95 * seen;
+          cavity = mix(1.0, smoothstep(0.10, 0.62, pillar) * 0.75 + smoothstep(0.12, 0.6, step1) * 0.45 + (chip - 0.4) * 0.8 * fine, seen);
+        }
         ribs -= n * dot(ribs, n);
       }
-      float strata = noise2(vec2(vWorldP.y * 0.11 + rough * 4.0 + dot(p, vec2(0.02, 0.013)), 3.0)) * 0.6 + noise2(vec2(vWorldP.y * 0.5 + rough * 7.0, 9.0)) * 0.4, stain = noise2(vec2(dot(p, vec2(0.8, -0.6)) * 0.30, vWorldP.y * 0.018));
+      float strata = noise2(vec2(vWorldP.y * 0.11 + rough * 4.0 + dot(p, vec2(0.02, 0.013)), 3.0)) * 0.85 + noise2(vec2(vWorldP.y * 0.5 + rough * 7.0, 9.0)) * 0.15, stain = noise2(vec2(dot(p, vec2(0.8, -0.6)) * 0.30, vWorldP.y * 0.018));
       stain = mix(stain, 0.5, w.y); strata = mix(strata, 0.5, w.y);
-      stone = mix(vec3(grey), stone, 0.45) * mix(vec3(0.80, 0.84, 0.92), vec3(1.42, 1.32, 1.18), smoothstep(0.25, 0.75, strata) * 0.75 + 0.1) * mix(0.50, 1.35, smoothstep(0.16, 0.74, hollow)) * (0.72 + 0.42 * stain);
+      stone = mix(vec3(grey), stone, 0.45) * mix(vec3(0.80, 0.84, 0.92), vec3(1.42, 1.32, 1.18), smoothstep(0.25, 0.75, strata) * 0.75 + 0.1) * mix(0.50, 1.35, smoothstep(0.16, 0.74, hollow)) * (0.72 + 0.42 * stain) * mix(0.42, 1.22, clamp(cavity, 0.0, 1.25));
+      { vec3 m3 = vWorldP * 0.057 + 0.21; vec3 mid = texture2D(tRock, m3.zy).rgb * w.x + texture2D(tRock, m3.xz).rgb * w.y + texture2D(tRock, m3.xy).rgb * w.z; float usual = dot(textureLod(tRock, vec2(0.5), 9.0).rgb, vec3(0.333)); stone *= mix(1.0, clamp(pow(dot(mid, vec3(0.333)) / usual, 1.5), 0.3, 2.2), 0.7); }
       // lichen and grass on ledges, below the snow
       stone = mix(stone, vec3(0.13, 0.145, 0.05) * (0.6 + grey), smoothstep(0.55, 0.85, n.y + (rough - 0.5) * 0.7 - ribs.y * 0.1) * (1.0 - smoothstep(180.0, 290.0, vWorldP.y)) * 0.6);
       vec3 meadow = twice(tGrass, p, 0.22, far); float m = dot(meadow, vec3(0.3, 0.6, 0.1));
@@ -105,8 +118,10 @@ export function makeGround({ grass, dirt, rock, scree, snowNormal, screeNormal, 
         vec3 ax = unpackN(texture2D(tRockN, g3.zy)), ay = unpackN(texture2D(tRockN, g3.xz)), az = unpackN(texture2D(tRockN, g3.xy)); grain = (vec3(0.0, ax.y, ax.x) * w.x + vec3(ay.x, 0.0, ay.y) * w.y + vec3(az.x, az.y, 0.0) * w.z) * close1;
         vec3 c3 = vWorldP * 0.95; float e = 0.06, m0 = crag(c3), near2 = (1.0 - smoothstep(16.0, 48.0, d)) * kind.z; grain -= (vec3(crag(c3 + vec3(e, 0, 0)), crag(c3 + vec3(0, e, 0)), crag(c3 + vec3(0, 0, e))) - m0) / e * 0.30 * near2; stone *= mix(1.0, 0.55 + 0.80 * m0, near2);
       }
-      vec3 loose = twice(tScree, p, 0.44, far); vec3 scree = mix(loose * vec3(1.75, 1.68, 1.58), stone, 0.22);
-      vec3 c = scree; c = mix(c, meadow, kind.x); c = mix(c, needles, kind.y); c = mix(c, stone, kind.z);
+      vec2 p2 = mat2(0.80, 0.60, -0.60, 0.80) * p; vec3 loose = mix(texture2D(tScree, p * 0.44).rgb, texture2D(tScree, p2 * 0.27 + 0.31).rgb, smoothstep(0.35, 0.65, noise2(p * 0.17 + 5.0))); loose = mix(loose, texture2D(tScree, p2 * 1.3).rgb, 0.35); vec3 scree = mix(loose * vec3(1.75, 1.68, 1.58), stone, 0.22);
+      { float sort = noise2(p * 0.21 + 60.0) * 0.65 + noise2(p * 0.85) * 0.35, l1 = dot(scree, vec3(0.333)); vec3 gravel = texture2D(tScree, p.yx * 1.55).rgb * vec3(1.45, 1.43, 1.40); scree = mix(scree, mix(vec3(l1) * vec3(1.05, 1.0, 0.94), scree, 0.45), smoothstep(195.0, 235.0, vWorldP.y)); scree = mix(scree, mix(gravel, stone, 0.25), bare * smoothstep(0.30, 0.48, sort));
+        float turf = bare * smoothstep(0.60, 0.70, noise2(p * 0.33 + 90.0) * 0.6 + noise2(p * 1.6) * 0.4) * (1.0 - smoothstep(285.0, 325.0, vWorldP.y)) * (1.0 - outcrop); scree = mix(scree, vec3(0.20, 0.185, 0.075) * (0.45 + 2.6 * m), turf * 0.85); }
+      vec3 c = scree; c = mix(c, meadow, kind.x); c = mix(c, needles, kind.y); c = mix(c, stone * mix(1.0, 0.62, outcrop), kind.z);
       // gullies: loose stones where water runs
       float gully = smoothstep(0.50, 0.85, mask.r) * smoothstep(0.12, 0.4, length(gSlope)); c = mix(c, scree * 0.8, gully * 0.7 * (1.0 - kind.z));
       // the trodden path
@@ -144,8 +159,10 @@ export function makeGround({ grass, dirt, rock, scree, snowNormal, screeNormal, 
       vec3 tx = unpackN(texture2D(tRockN, q.zy)), ty = unpackN(texture2D(tRockN, q.xz)), tz = unpackN(texture2D(tRockN, q.xy)), ux = unpackN(texture2D(tRockN, r.zy)), uy = unpackN(texture2D(tRockN, r.xz)), uz = unpackN(texture2D(tRockN, r.xy));
       tx.xy = tx.xy * (1.0 - 0.5 * far) + ux.xy; ty.xy = ty.xy * (1.0 - 0.5 * far) + uy.xy; tz.xy = tz.xy * (1.0 - 0.5 * far) + uz.xy;
       vec3 stoneBump = vec3(0.0, tx.y, tx.x) * w.x + vec3(ty.x, 0.0, ty.y) * w.y + vec3(tz.x, tz.y, 0.0) * w.z;
-      gBump = mix(vec3(flat1.x, 0.0, flat1.y), stoneBump * 1.25 - ribs * 0.62 + grain * 1.1, max(kind.z, 0.35 * (1.0 - kind.x - kind.y)) * (1.0 - gSnow)); }`,
-    bump: /* glsl */`{ vec3 n = normalize(vec3(-gSlope.x, 1.0, -gSlope.y) + gBump * 0.9);
+      gBump = mix(vec3(flat1.x, 0.0, flat1.y), stoneBump * 1.25 - ribs * 0.62 + grain * 1.1, max(kind.z, 0.35 * (1.0 - kind.x - kind.y)) * (1.0 - gSnow));
+      // In the shade light still comes mostly from one side, the bright part of the sky, and that is what shows a cliff's shape there.
+      vec3 facing = normalize(n + gBump * 0.9); float fill = 0.5 + 0.5 * dot(facing, normalize(vec3(uSunset.x, 0.75, uSunset.z))); diffuseColor.rgb *= mix(1.0, mix(0.38, 1.55, smoothstep(0.15, 0.95, fill)), kind.z * (1.0 - gSnow) * 0.85); }`,
+    bump: /* glsl */`{ vec3 n = normalize(normalize(vec3(-gSlope.x, 1.0, -gSlope.y)) + gBump * 0.9);
       normal = normalize((viewMatrix * vec4(n, 0.0)).xyz); roughnessFactor = mix(0.97, 0.62, gSnow) - wet; }`,
     uniforms: {
       tGrass: { value: grass.map }, tGrassN: { value: grass.normalMap }, tDirt: { value: dirt.map }, tDirtN: { value: dirt.normalMap },

@@ -50,10 +50,15 @@ async function surface(name) {
 const MODELS = ['spruce', 'fir', 'pine', 'grass-broad', 'grass-seed', 'dandelion', 'celandine', 'ursinia', 'empodium', 'heliophila', 'sorrel', 'nettle', 'dock', 'herb', 'fern', 'willow', 'periwinkle', 'heath',
   'rocks', 'stones', 'boulder2', 'boulder3', 'namaqualand_boulder_04', 'log2', 'stump2', 'roots', 'stool', 'pot', 'thermos', 'lantern', 'bush', 'bush-tall', 'bush-upright', 'bush-bright', 'branches', 'bark'];
 const models = {};
-const [grass, dirt, rock, bark, scree, snowNormal, needles, screeNormal, prints] = await Promise.all([
+// The loading screen in index.html. 'breathe' lets it draw before the next long piece of work.
+const loading = window.loading, breathe = () => new Promise(done => { const t = setTimeout(done, 100); requestAnimationFrame(() => setTimeout(() => { clearTimeout(t); done(); }, 0)); });
+let arrived = 0;
+const counted = list => list.map(p => p.then(got => { loading(0.10 + 0.45 * ++arrived / list.length, 'Unpacking the mountain'); return got; }));
+loading(0.10, 'Unpacking the mountain');
+const [grass, dirt, rock, bark, scree, snowNormal, needles, screeNormal, prints] = await Promise.all(counted([
   surface('leafy_grass'), surface('forest_ground_04'), surface('cliff'), surface('tree_bark_03'), texture('scree-color.webp', true), texture('snow_02-normal.webp'), texture('needles.webp', true), texture('scree-normal.webp'), texture('snow_prints.webp'),
   ...MODELS.map(n => files.loadAsync(n + '.glb').then(g => { models[n] = g.scene; })),
-]);
+]));
 needles.flipY = false; needles.wrapS = needles.wrapT = THREE.ClampToEdgeWrapping; needles.needsUpdate = true;
 
 // ---------- Light ----------
@@ -68,6 +73,7 @@ const drawn = [], drawOnce = draw => { drawn.push(draw); draw(); };
 renderer.domElement.addEventListener('webglcontextrestored', () => { drawn.forEach(draw => draw()); shade.update(renderer, shared.uSun.value, true); renderer.shadowMap.needsUpdate = true; });
 
 // ---------- Land, water, ice ----------
+loading(0.58, 'Shaping the valley'); await breathe();
 const ground = makeGround({ grass, dirt, rock, scree, snowNormal, screeNormal, prints }), lake = makeLake(), river = makeRiver(), falls = makeFalls();
 const stone = alpine(new THREE.MeshStandardMaterial({ color: 0x8d8a86, roughness: 0.95 }), { snow: 0.8, paint: 'diffuseColor.rgb *= 0.65 + 0.6 * noise3(vWorldP * 7.0);' });
 const camp = makeCamp({ stone, models }), ice = makeIce();
@@ -75,10 +81,12 @@ scene.add(makeSky(), ground.group, lake.lake, river, falls.group, ice.group, cam
 // Two people at the stove and one watching the sunset, besides those out on the mountain.
 const climbers = makeClimbers({ iceWall: ice.wall, camp: [{ x: CAMP.x - 0.20, z: CAMP.z + 3.92, turn: 1.32, does: 1, lift: 0.04 }, { x: CAMP.x + 1.37, z: CAMP.z + 3.82, turn: -1.2, does: 1, lift: 0.04 }, { x: CAMP.x - 3.4, z: CAMP.z - 0.6, turn: -1.9, does: 2 }] });
 scene.add(climbers.group, makeWeather(), makeIbex());
+loading(0.62, 'Growing the forest'); await breathe();
 const forest = makeForest({ scene, renderer, bark, needles, models, drawOnce });
 const undergrowth = makeUndergrowth({ scene, renderer, models, drawOnce });
 
 // ---------- Rocks, logs and undergrowth ----------
+loading(0.68, 'Scattering rocks'); await breathe();
 const dummy = new THREE.Object3D(), up = new THREE.Vector3(0, 1, 0), tilt = new THREE.Quaternion(), n = new THREE.Vector3();
 // A place on the ground, leaning with the slope as much as 'lean'.
 function standing(x, z, size, { sink = 0.1, lean = 0.6 } = {}) {
@@ -146,9 +154,11 @@ withSeed(101, () => {
   // rocks standing in the river's current
   spread(boulders, spots(42, () => { const p = riverLine[Math.floor(between(0, riverLine.length - 20))]; if (Math.hypot(p[0] - FALLS.x, p[2] - FALLS.z) < FALLS.r + 4) return null; return [p[0] + between(-0.6, 0.6) * p[3], p[2] + between(-6, 6)]; }, (x, z) => standing(x, z, between(2.2, 4.6), { sink: 0.18, lean: 0.2 })));
   // broken rock above the trees
-  spread(grey, spots(SCREE, () => { const [x, z] = beside(-960, -1445, 1.8, 95, 2.1); return dry(x, z, 1) && !blocksView(x, z) && steepness(x, z) < 1.5 && [x, z]; }, (x, z) => { let size = between(0.18, 0.8) + 4.2 * random() ** 9; if (!path(x, z, size)) size = 0.22; return standing(x, z, size, { sink: 0.2 }); }));
+  spread(grey, spots(SCREE, () => { const [x, z] = beside(-960, -1445, 1.8, 95, 2.1); return dry(x, z, 1) && !blocksView(x, z) && steepness(x, z) < 1.5 && [x, z]; }, (x, z) => { let size = between(0.18, 0.8) + 4.2 * random() ** 9; if (toPath(x, z) < size * 3.2 + 1.1) size = Math.min(size, 0.5); if (!path(x, z, size)) size = 0.22; return standing(x, z, size, { sink: 0.2 }); }));
   spread(grey, spots(120, () => { const [x, z] = beside(-1690, -1925, 6, 42); return steepness(x, z, 3) < 1.2 && Math.hypot(x - 5, z + 1808) > 13 && [x, z]; }, (x, z) => { const size = between(0.5, 1.6) + 2 * random() ** 4; return standing(x, z, path(x, z, size + 1) ? size : 0.25, { sink: 0.34 }); }));
 
+  // the ridge: many small stones, thickest around larger blocks that the frost has split off
+  spread(grey, groups(420, () => { const [x, z] = beside(-1130, -1440, 6.0, 46, 1.4); return !blocksView(x, z) && steepness(x, z) < 1.1 && [x, z]; }, () => between(0.35, 1.1) + 2.2 * random() ** 5));
   // rocks that stick out of the glacier's edges, and small ones the ice has carried down
   spread(grey, spots(150, () => { const [x, z] = beside(-1440, -1700, 5, 60, 1.3); return (z > CAVE.from + 14 || z < CAVE.to - 14) && steepness(x, z, 3) < 1.2 && !blocksView(x, z) && [x, z]; }, (x, z) => { const size = between(0.25, 1.1) + 3.4 * random() ** 5; return standing(x, z, path(x, z, size + 1) ? size : 0.25, { sink: 0.34 }); }));
 
@@ -197,7 +207,7 @@ resize();
 // after a good spell. Each failed try makes it wait longer, so it settles instead of flickering.
 let slowTime = 0, frames = 0, goodSpell = 0, patience = 8, raised = false;
 function keepSmooth(ms) {
-  if (ms > 250 || fixed) return;       // tab was in the background
+  if (ms > 250 || fixed || ahead1 !== null) return;       // tab was in the background
   slowTime += ms;
   if (++frames < 45) return;
   const slow = slowTime / frames > 24;
@@ -218,7 +228,8 @@ function keepSmooth(ms) {
 // ---------- Scroll and animation ----------
 const query = new URLSearchParams(location.search), fixed = query.has('sharp');      // ?sharp keeps full resolution, for taking pictures
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const scrollAmount = () => clamp(scrollY / Math.max(1, document.documentElement.scrollHeight - innerHeight), 0, 1);
+let ahead1 = null;                                  // while loading: the part of the walk being prepared
+const scrollAmount = () => ahead1 ?? clamp(scrollY / Math.max(1, document.documentElement.scrollHeight - innerHeight), 0, 1);
 const mouse = new THREE.Vector2(), glance = new THREE.Vector2(), LENGTH = route.getLength(), updateGuide = makeGuide(still);
 addEventListener('pointermove', e => mouse.set(e.clientX / innerWidth * 2 - 1, e.clientY / innerHeight * 2 - 1));
 let progress = scrollAmount(), last = 0, shadowAge = 0;
@@ -282,6 +293,7 @@ function frame(ms) {
 }
 // Prepare every shader and texture now, so nothing stutters when it first comes into view.
 {
+  loading(0.76, 'Preparing the light'); await breathe();
   setDay(60, { sun, soft, renderer, shade });
   const hidden = [];
   scene.traverse(o => { if (!o.visible) { hidden.push(o); o.visible = true; } });
@@ -290,10 +302,18 @@ function frame(ms) {
   scene.traverse(o => { for (const m of [o.material].flat()) for (const key of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap']) if (m?.[key]?.image) renderer.initTexture(m[key]); });
   for (const o of hidden) o.visible = false;
 }
+// Walk the whole way once behind the loading screen. The graphics card then has everything ready, and nothing has to be prepared while scrolling.
+for (let i = 0, STEPS = 30; i <= STEPS; i++) {
+  ahead1 = progress = i / STEPS;
+  frame(0);
+  loading(0.80 + 0.19 * i / STEPS, 'Walking ahead'); await breathe();
+}
+ahead1 = null; progress = scrollAmount(); last = performance.now();
 if (query.has('stats')) {                           // open the page with ?stats to measure it from the console: stats.renderer.info
   renderer.info.autoReset = false;
   window.stats = { renderer, scene, camera, forest, get sharpness() { return sharpness; } };
 }
 renderer.setAnimationLoop(frame);
 // The first picture takes a moment, because everything in view is sent to the graphics card. Wait until it is really there.
-requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => document.getElementById('loading').classList.add('done'), 50)));
+loading(1, 'Ready');
+requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => document.getElementById('loading').classList.add('done'), still ? 50 : 450)));
