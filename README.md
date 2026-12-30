@@ -2,6 +2,8 @@
 
 A walk up a mountain in the browser, from a misty meadow at dawn to the summit under the northern lights. Made with three.js.
 
+**[Open it in your browser](https://aarav-sukhadiya.github.io/valley-to-summit/)**
+
 ![The falls](docs/falls.jpg)
 ![The mirror lake](docs/lake.jpg)
 ![High camp](docs/camp.jpg)
