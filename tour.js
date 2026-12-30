@@ -1,4 +1,4 @@
-// Viewpoints: places where the scroll lingers, the camera turns to something worth seeing and a caption appears.
+// Viewpoints: places where the scroll lingers, the camera turns to something worth seeing.
 import * as THREE from 'three';
 import { route } from './world.js';
 
@@ -7,19 +7,19 @@ const METRES_PER_SCREEN = 46;          // how far one screen of scrolling travel
 const PAUSE = 1.2;                     // screens of scrolling spent at each viewpoint
 const TURN = 30;                       // metres before and after a viewpoint over which the camera turns
 
-// z: where the camera stops. look: the point it turns to.
+// z: where the camera stops. look: the point it turns to. title: the name on its dot.
 export const STOPS = [
-  { z: 60, look: [0, 170, -1100], title: 'Valley to summit', text: 'Scroll to walk up the mountain. The day passes as you climb, and the view slows wherever there is something to see.' },
-  { z: -75, look: [34, 9, -150], title: 'The meadow', text: 'Mist lifts off the river as the first sun reaches the valley floor.' },
-  { z: -345, look: [-3, 50, -400], title: 'The spruce forest', text: 'Little light gets through, so moss and ferns have the ground to themselves.' },
-  { z: -500, look: [58, 101, -598], title: 'The falls', text: 'Everything that melts above comes down here, seventy-six metres in one drop.' },
-  { z: -738, look: [-58, 158, -1050], title: 'The mirror lake', text: 'When the wind stops, there are two mountains.' },
-  { z: -1055, look: [10, 158, -850], title: 'Above the trees', text: 'Look back. The lake is already small, and the last trees give up around here.' },
-  { z: -1290, look: [170, 285, -1450], title: 'The ridge', text: 'Two valleys, one step apart. Eagles ride the wind that rises between them.' },
-  { z: -1490, look: [-46, 352, -1572], title: 'The glacier', text: 'It looks still, but it moves about a hand’s width every day.' },
-  { z: -1603, look: [-14, 377.5, -1640], title: 'Inside the ice', text: 'Only blue light makes it through. This snow fell centuries ago.' },
-  { z: -1798, look: [4.9, 500.2, -1807.5], title: 'High camp', text: 'Two tents behind a wall of snow, something warm on the stove, and the clouds closing below.' },
-  { z: -1958, look: [-52, 692, -2158], title: 'The summit', text: 'There is nowhere higher to go. Stay a while and watch the sky.' },
+  { z: 60, look: [0, 170, -1100], title: 'Valley to summit' },
+  { z: -75, look: [34, 9, -150], title: 'The meadow' },
+  { z: -345, look: [-3, 50, -400], title: 'The spruce forest' },
+  { z: -500, look: [58, 101, -598], title: 'The falls' },
+  { z: -738, look: [-58, 158, -1050], title: 'The mirror lake' },
+  { z: -1055, look: [10, 158, -850], title: 'Above the trees' },
+  { z: -1290, look: [170, 285, -1450], title: 'The ridge' },
+  { z: -1490, look: [-46, 352, -1572], title: 'The glacier' },
+  { z: -1603, look: [-14, 377.5, -1640], title: 'Inside the ice' },
+  { z: -1798, look: [4.9, 500.2, -1807.5], title: 'High camp' },
+  { z: -1958, look: [-52, 692, -2158], title: 'The summit' },
 ];
 
 const { clamp, lerp, smoothstep } = THREE.MathUtils;
@@ -53,10 +53,9 @@ export function tourAt(amount) {
   return { distance, index: nearNext ? i : i - 1, hold: 1 - smoothstep(Math.abs(stop.distance - distance), 0, reach), through: nearNext ? 0 : 1 };
 }
 
-// ---------- Captions, and the dots that jump between viewpoints ----------
+// ---------- The dots that jump between viewpoints ----------
 export function makeGuide(still) {
-  const caption = document.getElementById('caption'), dots = document.getElementById('stops');
-  const title = caption.querySelector('h2'), text = caption.querySelector('p');
+  const dots = document.getElementById('stops');
   const room = () => document.documentElement.scrollHeight - innerHeight;
   let current = -1, trip = 0, heading = -1;     // heading: the viewpoint a jump is on its way to
   function goTo(i) {
@@ -92,14 +91,11 @@ export function makeGuide(still) {
     dots.append(b);
     return b;
   });
-  return ({ index, hold }) => {
+  return ({ index }) => {
     if (index !== current) {
       buttons[current]?.removeAttribute('aria-current');
       buttons[index].setAttribute('aria-current', 'true');
       current = index;
     }
-    const show = hold > 0.7;
-    if (show && title.textContent !== STOPS[index].title) { title.textContent = STOPS[index].title; text.textContent = STOPS[index].text; }
-    caption.classList.toggle('show', show);
   };
 }

@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-A scroll-driven three.js scene: the camera walks from a valley up to a summit while the day passes from dawn to night, pausing at captioned viewpoints. Sister of `../beach-to-deep-sea` (tour, captions, `lod.js`, `start.sh` come from there) and `../pandora-forest`.
+A scroll-driven three.js scene: the camera walks from a valley up to a summit while the day passes from dawn to night, pausing at viewpoints. Sister of `../beach-to-deep-sea` (tour, captions, `lod.js`, `start.sh` come from there) and `../pandora-forest`.
 
 ## Running
 

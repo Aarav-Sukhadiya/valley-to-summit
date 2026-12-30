@@ -12,7 +12,7 @@ Run `./start.sh`, then scroll. Click the dots or press the left and right arrow 
 Stay at a viewpoint for a few seconds and something happens there. Add `?calm` to the address to turn that off.
 
 - `route.json`: where the path, river, lake and falls run (a river point's fourth number is half its width). Run `tools/make-terrain.sh` after changing it (needs gcc)
-- `tour.js`: the viewpoints, with their captions and where the camera looks
+- `tour.js`: the viewpoints and where the camera looks
 - `moments.js`: what happens when you stay at a viewpoint
 - `air.js`: the time of day along the climb (`DAY`, `MIST`), the sky, stars and northern lights, haze and mountain shadows
 - `ground.js`: grass, forest floor, rock and snow on the land
