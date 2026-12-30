@@ -1,7 +1,7 @@
 // Light and air: the time of day, the sky, haze, shadows of whole mountains, and alpine(), which every material goes through.
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
-import { FAR, FAR_SIZE, MIDDLE_Z, NEAR, NEAR_SIZE, heightGLSL, terrain, clamp, lerp, pathX, toPath } from './world.js';
+import { FAR, FAR_SIZE, MIDDLE_Z, NEAR, NEAR_SIZE, heightGLSL, terrain, clamp, lerp, pathX, toPath, toRiver } from './world.js';
 
 // ---------- The time of day ----------
 // The day passes as you climb. z: where on the route. sun: [height, direction] in degrees, 0 = straight ahead, 90 = right.
@@ -10,9 +10,10 @@ import { FAR, FAR_SIZE, MIDDLE_Z, NEAR, NEAR_SIZE, heightGLSL, terrain, clamp, l
 const DAY = [
   { z: 60, sun: [15, 163], light: [4.6, 2.5, 1.2], top: [0.085, 0.17, 0.40], low: [0.62, 0.50, 0.48], glow: [0.95, 0.42, 0.16], sky: [0.62, 0.70, 0.95], earth: [0.24, 0.21, 0.17], haze: 0.36, exposure: 1.12 },
   { z: -160, sun: [22, 154], light: [5.0, 3.4, 2.0], top: [0.09, 0.20, 0.48], low: [0.62, 0.62, 0.66], glow: [0.75, 0.42, 0.20], sky: [0.44, 0.56, 0.82], earth: [0.25, 0.24, 0.17], haze: 0.28, exposure: 1.08 },
-  { z: -420, sun: [34, 128], light: [4.6, 3.6, 2.5], top: [0.085, 0.21, 0.52], low: [0.52, 0.64, 0.78], glow: [0.5, 0.36, 0.2], sky: [0.66, 0.82, 1.0], earth: [0.30, 0.31, 0.19], haze: 0.24, exposure: 1.16 },
-  { z: -520, sun: [44, 150], light: [4.6, 4.0, 3.1], top: [0.08, 0.21, 0.54], low: [0.48, 0.64, 0.82], glow: [0.4, 0.32, 0.2], sky: [0.48, 0.62, 0.86], earth: [0.27, 0.27, 0.20], haze: 0.18, exposure: 1.02 },
-  { z: -820, sun: [47, 100], light: [4.7, 4.2, 3.4], top: [0.065, 0.19, 0.54], low: [0.44, 0.62, 0.84], glow: [0.35, 0.3, 0.2], sky: [0.46, 0.62, 0.90], earth: [0.17, 0.17, 0.14], haze: 0.15, exposure: 0.92 },
+  { z: -420, sun: [25, 170], light: [4.8, 3.6, 2.3], top: [0.085, 0.21, 0.52], low: [0.52, 0.64, 0.78], glow: [0.5, 0.36, 0.2], sky: [0.66, 0.82, 1.0], earth: [0.30, 0.31, 0.19], haze: 0.24, exposure: 1.16 },
+  { z: -520, sun: [25, 206], light: [4.9, 4.0, 2.9], top: [0.08, 0.21, 0.54], low: [0.48, 0.64, 0.82], glow: [0.4, 0.32, 0.2], sky: [0.48, 0.62, 0.86], earth: [0.27, 0.27, 0.20], haze: 0.18, exposure: 1.02 },
+  { z: -640, sun: [38, 176], light: [4.7, 4.1, 3.2], top: [0.072, 0.20, 0.54], low: [0.46, 0.63, 0.83], glow: [0.38, 0.31, 0.2], sky: [0.47, 0.62, 0.88], earth: [0.22, 0.22, 0.17], haze: 0.16, exposure: 0.96 },
+  { z: -820, sun: [47, 118], light: [4.7, 4.2, 3.4], top: [0.065, 0.19, 0.54], low: [0.44, 0.62, 0.84], glow: [0.35, 0.3, 0.2], sky: [0.46, 0.62, 0.90], earth: [0.17, 0.17, 0.14], haze: 0.15, exposure: 0.92 },
   { z: -1060, sun: [38, 60], light: [4.7, 4.0, 3.0], top: [0.06, 0.18, 0.53], low: [0.46, 0.62, 0.84], glow: [0.4, 0.32, 0.2], sky: [0.46, 0.62, 0.90], earth: [0.18, 0.18, 0.16], haze: 0.14, exposure: 0.88 },
   { z: -1280, sun: [24, -38], light: [4.7, 3.3, 1.95], top: [0.065, 0.17, 0.48], low: [0.60, 0.60, 0.66], glow: [0.75, 0.45, 0.2], sky: [0.44, 0.56, 0.86], earth: [0.2, 0.18, 0.16], haze: 0.17, exposure: 0.88 },
   { z: -1480, sun: [13, -58], light: [4.6, 2.6, 1.15], top: [0.07, 0.16, 0.44], low: [0.72, 0.56, 0.50], glow: [1.0, 0.45, 0.16], sky: [0.42, 0.50, 0.82], earth: [0.22, 0.20, 0.2], haze: 0.18, exposure: 0.92 },
@@ -21,14 +22,17 @@ const DAY = [
   { z: -1865, sun: [-3, -46], light: [0.0, 0.0, 0.0], top: [0.028, 0.045, 0.16], low: [0.30, 0.14, 0.18], glow: [0.75, 0.2, 0.08], sky: [0.16, 0.18, 0.38], earth: [0.10, 0.08, 0.12], haze: 0.10, exposure: 1.10, stars: 0.35 },
   { z: -1925, sun: [-12, -42], light: [0.20, 0.27, 0.42], top: [0.0035, 0.0075, 0.024], low: [0.022, 0.040, 0.072], glow: [0.02, 0.012, 0.01], sky: [0.034, 0.058, 0.095], earth: [0.022, 0.032, 0.05], haze: 0.07, exposure: 1.45, stars: 1, aurora: 1, moon: 1 },
 ];
-// The cloud layer: [where on the route, bottom, top, how much of it is cloud, thickness]. Only moves up or down where there is none.
-const MIST = [[60, 3, 34, 0.86, 0.011], [-170, 3, 36, 0.80, 0.009], [-330, 3, 36, 0, 0.009], [-1120, 90, 235, 0, 0.03], [-1230, 90, 250, 0.85, 0.03], [-1400, 90, 260, 0.85, 0.03],
-  [-1500, 90, 250, 0, 0.03], [-1520, 392, 478, 0, 0.05], [-1640, 392, 478, 0.9, 0.05], [-1700, 392, 478, 1, 0.05], [-2000, 392, 478, 1, 0.05]];
-function mistAt(z) {
+// The cloud layer you climb above: [where on the route, bottom, top, how much of it is cloud, thickness].
+// It comes and goes by getting thicker or thinner, slowly. It only changes height where its thickness is 0, or by rising just below you.
+const MIST = [[-700, 40, 100, 0.85, 0], [-935, 50, 118, 0.85, 0.006], [-1030, 60, 130, 0.85, 0.014], [-1110, 78, 176, 0.85, 0.022], [-1230, 90, 250, 0.85, 0.03], [-1410, 90, 250, 0.85, 0.03], [-1545, 90, 250, 0.85, 0],
+  [-1546, 392, 478, 0.92, 0], [-1570, 392, 478, 0.92, 0], [-1632, 392, 478, 0.95, 0.045], [-1700, 392, 478, 1, 0.05], [-2000, 392, 478, 1, 0.05]];
+// The valley's morning mist: [where on the route, height it lies at, how high it reaches, thickness]. Thins out little by little on the way up.
+const FOG = [[60, 3.5, 6.5, 0.0100], [-60, 4, 6.5, 0.0080], [-150, 5, 7, 0.0066], [-240, 8, 8, 0.0052], [-330, 16, 11, 0.0042], [-420, 26, 13, 0.0022], [-500, 34, 14, 0.0008], [-570, 38, 14, 0]];
+function along(table, z) {
   let i = 0;
-  while (i < MIST.length - 2 && z < MIST[i + 1][0]) i++;
-  const p = MIST[i], q = MIST[i + 1], t = clamp((z - p[0]) / (q[0] - p[0]), 0, 1);
-  return [1, 2, 3, 4].map(k => lerp(p[k], q[k], t));
+  while (i < table.length - 2 && z < table[i + 1][0]) i++;
+  const p = table[i], q = table[i + 1], t = clamp((z - p[0]) / (q[0] - p[0]), 0, 1);
+  return p.slice(1).map((v, k) => lerp(v, q[k + 1], t));
 }
 for (const d of DAY) { d.stars ??= 0; d.aurora ??= 0; d.moon ??= 0; }
 const blend = (p, q, t) => Array.isArray(p) ? p.map((v, i) => lerp(v, q[i], t)) : lerp(p, q, t);
@@ -40,11 +44,12 @@ export function dayAt(z) {
 }
 const MOON = new THREE.Vector3(0.55, 0.62, 0.72).normalize();
 
-// How far each spot is from the path (0 to 1 for 0 to 8 metres), so the ground can show a trail and grass can keep off it.
+// How far each spot is from the path (red: 0 to 1 for 0 to 8 metres) and from the river's edge (green: 0 is 8 metres into the water, 0.25 the
+// edge, 1 is 24 metres away), so the ground can show a trail and gravel, and plants can keep off both.
 function pathPicture() {
-  const w = 160, h = 1050, data = new Uint8Array(w * h);
-  for (let j = 0; j < h; j++) { const z = -2000 + (j + 0.5) * 2, middle = pathX(z); for (let i = 0; i < w; i++) { const x = -160 + (i + 0.5) * 2; data[j * w + i] = Math.abs(x - middle) > 30 ? 255 : Math.min(255, toPath(x, z) / 8 * 255); } }
-  const t = new THREE.DataTexture(data, w, h, THREE.RedFormat);
+  const w = 160, h = 1050, data = new Uint8Array(w * h * 2);
+  for (let j = 0; j < h; j++) { const z = -2000 + (j + 0.5) * 2, middle = pathX(z); for (let i = 0; i < w; i++) { const x = -160 + (i + 0.5) * 2; const o = (j * w + i) * 2; data[o] = Math.abs(x - middle) > 30 ? 255 : Math.min(255, toPath(x, z) / 8 * 255); data[o + 1] = z < -760 || x < -20 ? 255 : clamp((toRiver(x, z) + 8) / 32, 0, 1) * 255; } }
+  const t = new THREE.DataTexture(data, w, h, THREE.RGFormat);
   t.minFilter = t.magFilter = THREE.LinearFilter; t.unpackAlignment = 1; t.needsUpdate = true;
   return t;
 }
@@ -54,7 +59,7 @@ const color = () => ({ value: new THREE.Vector3() });
 export const shared = {
   uTime: { value: 0 }, uEye: { value: new THREE.Vector3() }, uSun: { value: new THREE.Vector3(0, 1, 0) }, uSunset: { value: new THREE.Vector3(0, 1, 0) },     // uSun: where light comes from (the moon at night), uSunset: always the sun
   uLight: color(), uMoon: { value: MOON },
-  uTop: color(), uLow: color(), uGlow: color(), uHaze: { value: 0 }, uStars: { value: 0 }, uAurora: { value: 0 }, uMist: { value: new THREE.Vector4() },
+  uTop: color(), uLow: color(), uGlow: color(), uHaze: { value: 0 }, uStars: { value: 0 }, uAurora: { value: 0 }, uMist: { value: new THREE.Vector4() }, uFog: { value: new THREE.Vector3() },
   uSkyLight: color(), uShade: { value: null }, uGust: { value: 0 }, uMeteor: { value: -1 }, uPulse: { value: 0 }, uWalker: { value: new THREE.Vector3() }, uScale: { value: 1 }, ...terrain,
   uPath: { value: pathPicture() },
 };
@@ -253,7 +258,7 @@ export function setDay(z, { sun, soft, renderer, shade }, extra = {}) {
   u.uLight.value.fromArray(day.light);
   u.uTop.value.fromArray(day.top); u.uLow.value.fromArray(day.low); u.uGlow.value.fromArray(day.glow);
   u.uHaze.value = day.haze; u.uStars.value = day.stars; u.uAurora.value = day.aurora * (0.6 + 1.0 * (extra.aurora ?? 0));
-  u.uMist.value.fromArray(mistAt(z)); u.uMist.value.z *= 1 - (extra.clear ?? 0);
+  u.uMist.value.fromArray(along(MIST, z)); u.uFog.value.fromArray(along(FOG, z)); u.uFog.value.z *= 1 - 0.45 * (extra.clear ?? 0);
   u.uSkyLight.value.fromArray(day.sky);
   const green = u.uAurora.value;
   sun.color.setRGB(...u.uLight.value.toArray()); sun.intensity = 1;

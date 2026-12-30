@@ -1,4 +1,4 @@
-// The cloud layer you climb through and then look down on, and the valley's morning mist. Worked out per pixel by walking along
+// The cloud layer you climb above, and the valley's morning mist. Worked out per pixel by walking along
 // the line of sight, at half size, after everything solid is drawn.
 import * as THREE from 'three';
 import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js';
@@ -34,8 +34,14 @@ export class Clouds extends Pass {
     this.walk = new FullScreenQuad(new THREE.ShaderMaterial({
       uniforms: { ...shared, tDepth: { value: null }, uPuffs: { value: withSeed(3, puffs) }, uInverse: { value: new THREE.Matrix4() } }, vertexShader,
       fragmentShader: /* glsl */`
-        varying vec2 vUv; uniform sampler2D tDepth; uniform highp sampler3D uPuffs; uniform mat4 uInverse; uniform vec4 uMist; ${airGLSL}
+        varying vec2 vUv; uniform sampler2D tDepth; uniform highp sampler3D uPuffs; uniform mat4 uInverse; uniform vec4 uMist; uniform vec3 uFog; ${airGLSL}
         float puff(vec3 p) { return texture(uPuffs, p).r; }
+        // Mist lies on the valley floor: thickest at the bottom, in slow drifting banks, with no sharp edge anywhere.
+        float mist(vec3 p) {
+          float h = max(p.y - uFog.x, 0.0) / uFog.y; if (h > 6.0) return 0.0; vec3 q = p + vec3(uTime * 0.55, uTime * 0.06, uTime * 0.25);
+          float banks = smoothstep(0.18, 0.72, puff(q * vec3(0.0036, 0.007, 0.0036)) * 0.62 + puff(q * vec3(0.012, 0.024, 0.012) + 0.4) * 0.38);
+          return exp(-h * h * 0.55 - h * 0.6) * (0.30 + 1.25 * banks);
+        }
         float cloud(vec3 p, bool fine) {
           float h = (p.y - uMist.x) / (uMist.y - uMist.x); if (h < 0.0 || h > 1.0) return 0.0;
           vec3 q = p; q.x += uTime * 1.6; q.z += uTime * 0.7;
@@ -49,17 +55,18 @@ export class Clouds extends Pass {
         void main() {
           gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
           vec4 w = uInverse * vec4(vec3(vUv, texture2D(tDepth, vUv).r) * 2.0 - 1.0, 1.0); vec3 ray = w.xyz / w.w - uEye; float solid = length(ray); vec3 dir = ray / solid;
-          float flatDir = abs(dir.y) < 1e-4 ? 1e-4 : dir.y, a = (uMist.x - uEye.y) / flatDir, b = (uMist.y - uEye.y) / flatDir, from = max(min(a, b), 0.0), to = min(max(a, b), min(solid, 9000.0));
+          bool low = uFog.z > 0.0; float floor1 = low ? uFog.x - 60.0 : uMist.x, roof = low ? uFog.x + uFog.y * 4.0 : uMist.y, thick = low ? uFog.z : uMist.w;
+          float flatDir = abs(dir.y) < 1e-4 ? 1e-4 : dir.y, a = (floor1 - uEye.y) / flatDir, b = (roof - uEye.y) / flatDir, from = max(min(a, b), 0.0), to = min(max(a, b), min(solid, 9000.0));
           if (to <= from) return;
           float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))), span = min(to - from, 2600.0), left = 1.0, t = from, reach = 0.0, sum = 0.0; vec3 color = vec3(0.0);
           float toSun = dot(dir, uSun), silver = 0.28 + 0.55 * pow(max(toSun, 0.0), 4.0) + 1.6 * pow(max(toSun, 0.0), 40.0);
           const int STEPS = 56;
           for (int i = 0; i < STEPS; i++) {
             float s0 = float(i) / float(STEPS), s1 = float(i + 1) / float(STEPS), t0 = span * s0 * s0, t1 = span * s1 * s1, dt = t1 - t0; vec3 p = uEye + dir * (from + mix(t0, t1, jitter));
-            float d = cloud(p, true); if (d <= 0.0) continue;
-            float shade = cloud(p + uSun * 9.0, false) + cloud(p + uSun * 26.0, false) * 1.6, h = clamp((p.y - uMist.x) / (uMist.y - uMist.x), 0.0, 1.0);
+            float d = low ? mist(p) : cloud(p, true); if (d <= 0.0) continue;
+            float shade = low ? 0.35 : cloud(p + uSun * 9.0, false) + cloud(p + uSun * 26.0, false) * 1.6, h = low ? 0.6 : clamp((p.y - uMist.x) / (uMist.y - uMist.x), 0.0, 1.0);
             vec3 light = uLight * exp(-shade * 1.25) * silver * mountainSun(p + vec3(0.0, 4.0, 0.0)) + uSkyLight * (0.30 + 0.55 * h) + uLow * 0.10;
-            float stop = 1.0 - exp(-d * uMist.w * dt); color += left * stop * light; float at = from + mix(t0, t1, jitter); reach += left * stop * at; sum += left * stop; left *= 1.0 - stop;
+            float stop = 1.0 - exp(-d * thick * dt); color += left * stop * light; float at = from + mix(t0, t1, jitter); reach += left * stop * at; sum += left * stop; left *= 1.0 - stop;
             if (left < 0.01) break;
           }
           if (sum > 0.0) { reach /= sum; color = hazed(color / sum, uEye + dir * reach) * sum; }
@@ -84,7 +91,7 @@ export class Clouds extends Pass {
   }
   setSize(w, h) { this.small.setSize(Math.ceil(w / 2), Math.ceil(h / 2)); }
   render(renderer, writeBuffer, readBuffer) {
-    const on = shared.uMist.value.z > 0.01, u = this.walk.material.uniforms, m = this.mix.material.uniforms;
+    const on = shared.uFog.value.z > 0 || shared.uMist.value.w > 0, u = this.walk.material.uniforms, m = this.mix.material.uniforms;
     if (on) {
       u.tDepth.value = readBuffer.depthTexture;
       u.uInverse.value.multiplyMatrices(this.camera.matrixWorld, this.camera.projectionMatrixInverse);

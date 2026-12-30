@@ -5,10 +5,10 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { between, blocksView, clamp, FALLS, groundHeight, groundNormal, inLake, LAKE, pathX, random, riverLine, route, smoothstep, steepness, toPath, toRiver, withSeed } from './world.js';
+import { between, blocksView, clamp, FALLS, groundHeight, groundNormal, inLake, LAKE, pathX, pick, random, riverLine, route, smoothstep, steepness, toPath, toRiver, withSeed } from './world.js';
 import { alpine, makeSky, MountainShade, setDay, shared } from './air.js';
 import { makeGround } from './ground.js';
-import { makeForest, makeMeadow } from './plants.js';
+import { makeForest, makeUndergrowth } from './plants.js';
 import { makeFalls, makeLake, makeRiver } from './water.js';
 import { Clouds } from './clouds.js';
 import { CAVE, makeIce } from './ice.js';
@@ -19,7 +19,7 @@ import { makeMoments } from './moments.js';
 import { makeGuide, STOPS, tourAt } from './tour.js';
 
 // ---------- Settings ----------
-const FERNS = 3000, SHRUBS = 480, FOREST_ROCKS = 420, RIVER_STONES = 520, SCREE = 1500, LOGS = 34, STUMPS = 40, BUTTERFLIES = 36;
+const TRAIL_ROCKS = 190, TRAIL_BOULDERS = 46, FOREST_ROCKS = 620, FOREST_BOULDERS = 110, RIVER_STONES = 900, SCREE = 1500, LOGS = 60, STUMPS = 46, BUTTERFLIES = 36;
 const FIELD_OF_VIEW = 58;
 
 // ---------- Renderer ----------
@@ -34,7 +34,7 @@ camera.layers.enable(1);                            // layer 1: everything too s
 
 // ---------- Files ----------
 const textures = new THREE.TextureLoader().setPath('assets/');
-const models = new GLTFLoader().setPath('assets/').setMeshoptDecoder(MeshoptDecoder);
+const files = new GLTFLoader().setPath('assets/').setMeshoptDecoder(MeshoptDecoder);
 async function texture(name, color) {
   const t = await textures.loadAsync(name);
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 12;
@@ -45,10 +45,14 @@ async function surface(name) {
   const [map, normalMap] = await Promise.all([texture(`${name}-color.webp`, true), texture(`${name}-normal.webp`)]);
   return { map, normalMap };
 }
-const [grass, dirt, rock, bark, snowNormal, ...loaded] = await Promise.all([
-  surface('leafy_grass'), surface('forest_ground_04'), surface('rock_face_03'), surface('tree_bark_03'), texture('snow_02-normal.webp'),
-  ...['rocks', 'boulder', 'namaqualand_boulder_04', 'log', 'stump', 'fern', 'shrub'].map(n => models.loadAsync(n + '.glb').then(g => g.scene)),
+const MODELS = ['spruce', 'fir', 'pine', 'grass-broad', 'grass-seed', 'dandelion', 'celandine', 'ursinia', 'empodium', 'heliophila', 'sorrel', 'nettle', 'dock', 'herb', 'fern', 'willow', 'periwinkle', 'heath',
+  'rocks', 'stones', 'boulder2', 'boulder3', 'namaqualand_boulder_04', 'log2', 'stump2', 'roots', 'stool', 'pot', 'thermos', 'lantern'];
+const models = {};
+const [grass, dirt, rock, bark, scree, snowNormal, needles] = await Promise.all([
+  surface('leafy_grass'), surface('forest_ground_04'), surface('cliff'), surface('tree_bark_03'), texture('scree-color.webp', true), texture('snow_02-normal.webp'), texture('needles.webp', true),
+  ...MODELS.map(n => files.loadAsync(n + '.glb').then(g => { models[n] = g.scene; })),
 ]);
+needles.flipY = false; needles.wrapS = needles.wrapT = THREE.ClampToEdgeWrapping; needles.needsUpdate = true;
 
 // ---------- Light ----------
 const sun = new THREE.DirectionalLight(0xffffff, 1), soft = new THREE.HemisphereLight(0xffffff, 0x888888, 1), shade = new MountainShade();
@@ -62,12 +66,12 @@ const drawn = [], drawOnce = draw => { drawn.push(draw); draw(); };
 renderer.domElement.addEventListener('webglcontextrestored', () => { drawn.forEach(draw => draw()); shade.update(renderer, shared.uSun.value, true); renderer.shadowMap.needsUpdate = true; });
 
 // ---------- Land, water, ice ----------
-const ground = makeGround({ grass, dirt, rock, snowNormal }), lake = makeLake(), falls = makeFalls();
+const ground = makeGround({ grass, dirt, rock, scree, snowNormal }), lake = makeLake(), river = makeRiver(), falls = makeFalls();
 const stone = alpine(new THREE.MeshStandardMaterial({ color: 0x8d8a86, roughness: 0.95 }), { snow: 0.8, paint: 'diffuseColor.rgb *= 0.65 + 0.6 * noise3(vWorldP * 7.0);' });
-const camp = makeCamp(stone);
-scene.add(makeSky(), ground.group, lake.lake, makeRiver(), falls.group, makeIce(), camp.group);
-const forest = makeForest({ scene, renderer, bark, drawOnce });
-makeMeadow(scene);
+const camp = makeCamp({ stone, models });
+scene.add(makeSky(), ground.group, lake.lake, river, falls.group, makeIce(), camp.group);
+const forest = makeForest({ scene, renderer, bark, needles, models, drawOnce });
+const undergrowth = makeUndergrowth({ scene, renderer, models, drawOnce });
 
 // ---------- Rocks, logs and undergrowth ----------
 const dummy = new THREE.Object3D(), up = new THREE.Vector3(0, 1, 0), tilt = new THREE.Quaternion(), n = new THREE.Vector3();
@@ -88,7 +92,7 @@ function parts(model, options) {
     const geometry = plain(mesh.geometry, ['position', 'normal', 'uv']).clone(); geometry.applyMatrix4(mesh.matrixWorld); geometry.computeBoundingBox();
     const box = geometry.boundingBox, size = box.getSize(new THREE.Vector3()), s = 1 / Math.max(size.x, size.y, size.z);
     geometry.translate(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2); geometry.scale(s, s, s);
-    const material = mesh.material;
+    const material = mesh.material.clone();         // one rock can have several looks
     if (material.alphaTest || material.transparent) { material.side = THREE.DoubleSide; material.transparent = false; material.depthWrite = true; material.alphaTest = 0.4; material.alphaToCoverage = true; }
     material.metalness = 0; list.push({ geometry, material: alpine(material, options) });
   });
@@ -107,28 +111,47 @@ function spots(count, find, make) {
   for (let tries = 0; list.length < count && tries < count * 40; tries++) { const spot = find(); if (spot) list.push(make(...spot)); }
   return list;
 }
+// Rock colours pulled towards the grey of these mountains, so scans from different places belong together. moss: green on top, in the valley.
+const greyed = (keep, bright, moss = 0) => ({ snow: 0.85, paint: `diffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(0.33))) * vec3(1.03, 1.0, 0.95), diffuseColor.rgb, ${keep.toFixed(2)}) * ${bright.toFixed(2)};`,
+  bump: moss ? `{ vec3 wn = normalize((vec4(normal, 0.0) * viewMatrix).xyz); float m = smoothstep(0.45, 0.85, wn.y + 0.5 * (noise3(vWorldP * 1.6) - 0.5) + 0.3 * (noise3(vWorldP * 7.0) - 0.5)) * (1.0 - smoothstep(140.0, 200.0, vWorldP.y)) * ${moss.toFixed(2)}; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.075, 0.105, 0.022) * (0.55 + 0.9 * noise3(vWorldP * 23.0)), m); }` : '' });
 withSeed(101, () => {
-  const [rocksModel, boulderModel, boulder2, logModel, stumpModel, fernModel, shrubModel] = loaded;
-  const mossy = parts(rocksModel, { snow: 0.8, paint: 'diffuseColor.rgb *= 0.95;' });
-  const grey = [...parts(boulderModel, { snow: 0.85, paint: 'diffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(0.33))), diffuseColor.rgb, 0.3) * 1.15;' }), ...parts(boulder2, { snow: 0.85, paint: 'diffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(0.33))), diffuseColor.rgb, 0.22) * 0.95;' })];
-  const beside = (from, to, near, far, power = 1.7) => { const z = between(to, from), x = pathX(z) + (random() < 0.5 ? -1 : 1) * (near + random() ** power * (far - near)); return [x, z]; };
-  const dry = (x, z, extra = 0) => !inLake(x, z, 2 + extra) && toRiver(x, z) > 5.5 + extra && Math.hypot(x - FALLS.x, z - FALLS.z) > 26;
+  const of = (options, ...names) => names.flatMap(n => parts(models[n], options));
+  const mossy = of(greyed(0.45, 1.0, 0.85), 'rocks', 'stones'), boulders = of(greyed(0.35, 1.05, 0.8), 'boulder2', 'namaqualand_boulder_04', 'rocks'), grey = of(greyed(0.2, 1.05), 'stones', 'boulder2', 'namaqualand_boulder_04'), pebbles = of(greyed(0.35, 0.95), 'stones', 'rocks');
+  // Half of everything goes near a viewpoint, where people stop and look.
+  const alongPath = (from, to) => { const stops = STOPS.filter(s => s.z < from && s.z > to); return stops.length && random() < 0.5 ? clamp(pick(stops).z - 14 + between(-30, 30), to, from) : between(to, from); };
+  const beside = (from, to, near, far, power = 1.7) => { const z = alongPath(from, to), x = pathX(z) + (random() < 0.5 ? -1 : 1) * (near + random() ** power * (far - near)); return [x, z]; };
+  const dry = (x, z, extra = 0) => !inLake(x, z, 2 + extra) && toRiver(x, z) > 1 + extra && Math.hypot(x - FALLS.x, z - FALLS.z) > FALLS.r;
   const path = (x, z, size) => toPath(x, z) > size * 0.6 + 1.1;
 
-  spread(parts(fernModel, { sway: 0.05, snow: 0, through: 0.4 }), spots(FERNS, () => { const [x, z] = beside(-215, -690, 1.5, 36); return dry(x, z) && steepness(x, z) < 1 && path(x, z, 0.6) && !(blocksView(x, z) && random() < 0.6) && [x, z]; }, (x, z) => standing(x, z, between(0.6, 1.9), { sink: 0.03 })));
-  spread(parts(shrubModel, { sway: 0.03, snow: 0, through: 0.35, paint: 'diffuseColor.rgb *= vec3(0.85, 0.95, 0.7);' }), spots(SHRUBS, () => { const [x, z] = beside(20, -960, 5, 60); return dry(x, z) && steepness(x, z) < 1 && !blocksView(x, z) && [x, z]; }, (x, z) => standing(x, z, between(0.8, 2.3), { sink: 0.04, lean: 0.2 })));
-  spread(mossy, spots(FOREST_ROCKS, () => { const [x, z] = beside(40, -720, 2.4, 45); return dry(x, z) && steepness(x, z, 3) < 1 && [x, z]; }, (x, z) => { let size = between(0.35, 1.1) + 2.6 * random() ** 6; if (!path(x, z, size)) size = 0.3; return standing(x, z, size, { sink: 0.22 }); }));
-  // stones in and along the river, and around the lake and the pool
-  spread(mossy, spots(RIVER_STONES, () => {
-    if (random() < 0.32) { const a = random() * 6.283, r = between(1.02, 1.17); return [LAKE.x + Math.cos(a) * LAKE.rx * r, LAKE.z + Math.sin(a) * LAKE.rz * r]; }
-    if (random() < 0.22) { const a = random() * 6.283, r = FALLS.r * between(0.55, 1.05); return [FALLS.x + Math.cos(a) * r, FALLS.z + Math.sin(a) * r]; }
-    const p = riverLine[Math.floor(between(0, riverLine.length - 12))], x = p[0] + between(-1, 1) * 8, z = p[2] + between(-4, 4); return steepness(x, z, 3) < 0.6 && [x, z];
-  }, (x, z) => { const size = between(0.4, 1.5) + 2.4 * random() ** 7; return standing(x, z, path(x, z, size) ? size : 0.3, { sink: 0.3 }); }));
+  // Rocks in groups: a big one with smaller ones around it.
+  const groups = (count, find, sizes) => { const list = []; for (let tries = 0; list.length < count && tries < count * 30; tries++) { const spot = find(); if (!spot) continue; const [x, z] = spot, big = sizes(); for (let k = 0; k < 5; k++) { const a = random() * 6.283, r = k ? big * between(0.5, 1.5) : 0, px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r, size = k ? big * between(0.16, 0.5) : big; if (path(px, pz, size) && (k === 0 || dry(px, pz))) list.push(standing(px, pz, size, { sink: 0.2 })); else if (!k) break; } } return list; };
+  spread(mossy, groups(FOREST_ROCKS, () => { const [x, z] = beside(40, -985, 2.4, 48); return dry(x, z) && steepness(x, z, 3) < 1 && [x, z]; }, () => between(0.5, 1.4) + 1.6 * random() ** 4));
+  spread(mossy, groups(260, () => { const a = random() * 6.283, r = between(1.04, 1.5), x = LAKE.x + Math.cos(a) * LAKE.rx * r, z = LAKE.z + Math.sin(a) * LAKE.rz * r; return dry(x, z) && steepness(x, z, 3) < 0.9 && [x, z]; }, () => between(0.6, 1.6) + 2.4 * random() ** 4));      // around the lake
+  // close to the trail, where they are seen best
+  spread(mossy, groups(TRAIL_ROCKS, () => { const [x, z] = beside(-120, -985, 2.2, 13); return dry(x, z) && steepness(x, z, 3) < 1 && [x, z]; }, () => between(0.9, 2.0) + 1.4 * random() ** 3));
+  spread(boulders, spots(TRAIL_BOULDERS, () => { const [x, z] = beside(-150, -985, 5, 17); return dry(x, z, 2) && steepness(x, z, 3) < 1 && path(x, z, 4) && !blocksView(x, z) && [x, z]; }, (x, z) => standing(x, z, between(2.0, 4.2), { sink: 0.2 })));
+  spread(boulders, spots(FOREST_BOULDERS, () => { const [x, z] = beside(-150, -985, 6, 60); return dry(x, z, 2) && steepness(x, z, 3) < 1 && path(x, z, 5) && !blocksView(x, z) && [x, z]; }, (x, z) => standing(x, z, between(2.2, 5.5), { sink: 0.2 })));
+  // stones in and along the river, around the lake and the pool
+  spread(pebbles, spots(RIVER_STONES, () => {
+    const where = random();
+    if (where < 0.26) { const a = random() * 6.283, r = between(1.02, 1.17); return [LAKE.x + Math.cos(a) * LAKE.rx * r, LAKE.z + Math.sin(a) * LAKE.rz * r]; }
+    if (where < 0.42) { const a = random() * 6.283, r = FALLS.r * between(0.62, 1.02); return [FALLS.x + Math.cos(a) * r, FALLS.z + Math.sin(a) * r]; }
+    const p = riverLine[Math.floor(between(0, riverLine.length - 14))], x = p[0] + (random() < 0.5 ? -1 : 1) * p[3] * (0.72 + 0.42 * random()), z = p[2] + between(-9, 9); return steepness(x, z, 3) < 0.6 && [x, z];
+  }, (x, z) => { const size = between(0.3, 1.3) + 3.2 * random() ** 7; return standing(x, z, path(x, z, size) ? size : 0.3, { sink: 0.3 }); }));
+  // rocks standing in the river's current
+  spread(boulders, spots(42, () => { const p = riverLine[Math.floor(between(0, riverLine.length - 20))]; if (Math.hypot(p[0] - FALLS.x, p[2] - FALLS.z) < FALLS.r + 4) return null; return [p[0] + between(-0.6, 0.6) * p[3], p[2] + between(-6, 6)]; }, (x, z) => standing(x, z, between(2.2, 4.6), { sink: 0.18, lean: 0.2 })));
   // broken rock above the trees
-  spread(grey, spots(SCREE, () => { const [x, z] = beside(-900, -1445, 1.8, 95, 2.1); return dry(x, z, 1) && !blocksView(x, z) && steepness(x, z) < 1.5 && [x, z]; }, (x, z) => { let size = between(0.18, 0.8) + 4.2 * random() ** 9; if (!path(x, z, size)) size = 0.22; return standing(x, z, size, { sink: 0.2 }); }));
-  spread(grey, spots(150, () => { const [x, z] = beside(-1690, -1990, 3, 40); return steepness(x, z, 3) < 1.2 && Math.hypot(x - 1.5, z + 1809) > 6 && [x, z]; }, (x, z) => { const size = between(0.5, 1.6) + 2 * random() ** 4; return standing(x, z, path(x, z, size + 1) ? size : 0.25, { sink: 0.3 }); }));
-  spread(parts(logModel, {}), spots(LOGS, () => { const [x, z] = beside(-230, -680, 4.5, 30, 1); return dry(x, z, 3) && steepness(x, z) < 0.7 && !blocksView(x, z) && [x, z]; }, (x, z) => standing(x, z, between(3.5, 6.5), { sink: 0.03, lean: 0.95 })));
-  spread(parts(stumpModel, {}), spots(STUMPS, () => { const [x, z] = beside(-220, -700, 3.2, 26, 1); return dry(x, z, 2) && !blocksView(x, z) && [x, z]; }, (x, z) => standing(x, z, between(0.9, 1.7), { sink: 0.06, lean: 0.3 })));
+  spread(grey, spots(SCREE, () => { const [x, z] = beside(-960, -1445, 1.8, 95, 2.1); return dry(x, z, 1) && !blocksView(x, z) && steepness(x, z) < 1.5 && [x, z]; }, (x, z) => { let size = between(0.18, 0.8) + 4.2 * random() ** 9; if (!path(x, z, size)) size = 0.22; return standing(x, z, size, { sink: 0.2 }); }));
+  spread(grey, spots(120, () => { const [x, z] = beside(-1690, -1925, 6, 42); return steepness(x, z, 3) < 1.2 && Math.hypot(x - 5, z + 1808) > 13 && [x, z]; }, (x, z) => { const size = between(0.5, 1.6) + 2 * random() ** 4; return standing(x, z, path(x, z, size + 1) ? size : 0.25, { sink: 0.34 }); }));
+
+  // fallen trees and roots
+  spread(of(greyed(0.8, 0.8, 0.8), 'log2'), spots(LOGS, () => { const [x, z] = beside(-170, -960, 4.5, 34, 1); return dry(x, z, 3) && steepness(x, z) < 0.7 && !blocksView(x, z) && [x, z]; }, (x, z) => standing(x, z, between(3.5, 7), { sink: 0.03, lean: 0.95 })));
+  spread(of(greyed(0.8, 0.85, 0.9), 'stump2'), spots(STUMPS, () => { const [x, z] = beside(-190, -960, 3.2, 26, 1); return dry(x, z, 2) && !blocksView(x, z) && [x, z]; }, (x, z) => standing(x, z, between(1.4, 2.4), { sink: 0.10, lean: 0.6 })));
+
+  // The summit's own rock: a weathered outcrop breaking through the snow, crusted with rime on the windy side.
+  const rime = { snow: 1, paint: 'diffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(0.33))), diffuseColor.rgb, 0.15) * 0.85;', bump: '{ vec3 wn = normalize((vec4(normal, 0.0) * viewMatrix).xyz); float ice = smoothstep(0.05, 0.55, dot(wn, normalize(vec3(-0.55, 0.62, 0.55))) + 0.7 * (noise3(vWorldP * vec3(3.0, 9.0, 3.0)) - 0.5) + 0.4 * (noise3(vWorldP * 14.0) - 0.5)); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.84, 0.90, 0.97), ice * 0.92); }' };
+  const [, , sz] = [...route.getPoint(1)], top = [[1.6, -11.5, 5.4, 0.2], [4.2, -10.0, 3.8, 1.6], [-0.6, -12.6, 3.0, 2.9], [5.6, -13.0, 4.4, 4.2], [-1.4, -10.0, 1.3, 0.9], [1.8, -8.0, 1.0, 2.2], [6.6, -9.4, 1.8, 5.1]];
+  spread(of(rime, 'boulder2', 'namaqualand_boulder_04', 'stones'), top.map(([dx, dz, size, turn]) => { const x = pathX(sz) + dx, z = sz + dz; dummy.position.set(x, groundHeight(x, z) - size * 0.17, z); dummy.rotation.set(0.15 * Math.sin(turn), turn, 0.25 * Math.cos(turn * 2)); dummy.scale.set(size, size * 1.15, size); dummy.updateMatrix(); return dummy.matrix.clone(); }));
 });
 
 // ---------- Life ----------
@@ -156,7 +179,7 @@ function resize() {
   camera.updateProjectionMatrix();
   renderer.setPixelRatio(sharpness); renderer.setSize(innerWidth, innerHeight);
   composer.setPixelRatio(sharpness); composer.setSize(innerWidth, innerHeight);
-  lake.lake.getRenderTarget().setSize(Math.ceil(innerWidth * sharpness * 0.6), Math.ceil(innerHeight * sharpness * 0.6));
+  for (const mirror of [lake.lake, river]) mirror.getRenderTarget().setSize(Math.ceil(innerWidth * sharpness * 0.6), Math.ceil(innerHeight * sharpness * 0.6));
   shared.uScale.value = innerHeight * sharpness;
 }
 addEventListener('resize', resize);
@@ -226,13 +249,16 @@ function frame(ms) {
   setDay(z, { sun, soft, renderer, shade }, moments.now);
   // Inside the ice hardly any light comes from the sky; the ice itself glows.
   const inCave = smoothstep(z, CAVE.to - 4, CAVE.to + 14) * (1 - smoothstep(z, CAVE.from - 14, CAVE.from + 4));
-  soft.intensity *= 1 - 0.78 * inCave;
+  soft.intensity *= 1 - 0.70 * inCave;
   renderer.toneMappingExposure *= 1 + 0.35 * inCave;
   bloom.strength = y > 480 ? 0.32 : 0.16;
   bloom.threshold = y > 480 ? 0.9 : 1.6;
 
   ground.follow(x, z);
-  forest.follow(Math.round(x / 3) * 3, Math.round(z / 3) * 3);
+  camera.getWorldDirection(ahead).setY(0).normalize();
+  const wide = Math.cos(Math.atan(Math.tan(camera.fov * Math.PI / 360) * camera.aspect));
+  forest.follow(x, z, ahead.x, ahead.z, wide); undergrowth.follow(x, z, ahead.x, ahead.z, wide);
+  river.follow(z);
   birds.move(time, moments.now.eagle, moments.pass, moments.flock);
 
   // The shadow area travels with the camera, in whole steps so shadows don't shimmer.

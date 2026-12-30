@@ -11,7 +11,7 @@ const REST = 14;                       // seconds before it comes round again
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 // One for each viewpoint, in the same order as STOPS. length: seconds. The rest say how strongly each thing joins in:
-// clear: mist parts. gust: wind. pollen, bow (rainbow), calm (lake), ring (drops on the lake), pulse (ice, flags), aurora, meteors, snow.
+// clear: mist parts. gust: wind. pollen, bow (rainbow), calm (lake), ring (drops on the lake), pulse (ice), aurora, meteors, snow.
 // flock: [x, y, z, radius, seconds per round] where the choughs gather. eagle: the way it passes.
 const CUES = [
   { length: 16, gust: 0.7, flock: [10, 40, -60, 34, 12] },
@@ -24,7 +24,7 @@ const CUES = [
   { length: 18, gust: 1, snow: 0.55 },
   { length: 18, pulse: 1 },
   { length: 20, gust: 0.35, lamp: 0.5, meteors: false },
-  { length: 34, aurora: 1, meteors: true, gust: 0.5, pulse: 1 },
+  { length: 34, aurora: 1, meteors: true, gust: 0.5 },
 ];
 const HOME = [-20, 330, -1360, 46, 17];                 // where the choughs circle otherwise
 const FLOCK_BY_PLACE = [[60, [40, 58, -150, 50, 17]], [-420, [-40, 120, -420, 60, 19]], [-800, [30, 196, -900, 60, 18]], [-1300, HOME]];
@@ -56,9 +56,9 @@ export function makeMoments({ lake, falls, camp, pollen, snow }) {
       shared.uMeteor.value = cue?.meteors && when > 5 && held > 0.05 ? (when - 5) % 14 : -1;
       lake.uCalm.value = strength('calm');
       if (cue?.ring && when > 6) lake.uRing.value.set(-38, -800, when - 6, 0); else lake.uRing.value.z = -1;
-      falls.uBow.value = 0.16 * (Math.abs(z + 500) < 60 ? 1 : 0) + strength('bow') * 0.9;
+      falls.uBow.value = smoothstep(z, -600, -545) * (1 - smoothstep(z, -470, -425)) * (0.55 + 0.45 * strength('bow'));
       const dusk = 1 - smoothstep(z, -1790, -1700);
-      camp.uLamp.value = dusk * (0.75 + strength('lamp'));
+      camp.uLamp.value = dusk * (0.75 + strength('lamp') * 0.5); camp.light(time);
       pollen.uAmount.value = (z > -640 ? smoothstep(z, -640, -560) : 0) * (0.35 + strength('pollen') * 0.65);
       const stormy = (1 - smoothstep(z, -1480, -1380)) * 0.10 + 0.7 * smoothstep(z, -1790, -1730) * (1 - smoothstep(z, -1700, -1655));
       const cave = smoothstep(z, -1650, -1626) * (1 - smoothstep(z, -1574, -1556));

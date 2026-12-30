@@ -105,9 +105,10 @@ export const slopeGLSL = /* glsl */`
 // Rounded corners: the same Catmull-Rom curve as in make-terrain.c.
 export function rounded(points, parts = 6) {
   const out = [];
+  const kinds = [...points[0].keys()];
   for (let i = 0; i + 1 < points.length; i++) for (let s = 0; s < parts; s++) {
     const t = s / parts, p = [points[Math.max(i - 1, 0)], points[i], points[i + 1], points[Math.min(i + 2, points.length - 1)]];
-    out.push([0, 1, 2].map(k => 0.5 * (2 * p[1][k] + (p[2][k] - p[0][k]) * t + (2 * p[0][k] - 5 * p[1][k] + 4 * p[2][k] - p[3][k]) * t * t + (3 * p[1][k] - p[0][k] - 3 * p[2][k] + p[3][k]) * t * t * t)));
+    out.push(kinds.map(k => 0.5 * (2 * p[1][k] + (p[2][k] - p[0][k]) * t + (2 * p[0][k] - 5 * p[1][k] + 4 * p[2][k] - p[3][k]) * t * t + (3 * p[1][k] - p[0][k] - 3 * p[2][k] + p[3][k]) * t * t * t)));
   }
   out.push(points.at(-1));
   return out;
@@ -123,20 +124,20 @@ export const route = new THREE.CatmullRomCurve3(smoothed, false, 'centripetal');
 route.arcLengthDivisions = 2000;
 
 function beside(line, x, z) {          // distance to a line on the map, and its height there
-  let best = 1e9, height = 0;
+  let best = 1e9, height = 0, wide = 0;
   for (let i = 0; i + 1 < line.length; i++) {
     const p = line[i], q = line[i + 1], dx = q[0] - p[0], dz = q[2] - p[2];
     const t = clamp(((x - p[0]) * dx + (z - p[2]) * dz) / (dx * dx + dz * dz), 0, 1), d = Math.hypot(x - p[0] - dx * t, z - p[2] - dz * t);
-    if (d < best) { best = d; height = p[1] + (q[1] - p[1]) * t; }
+    if (d < best) { best = d; height = p[1] + (q[1] - p[1]) * t; wide = p[3]; }
   }
-  return { d: best, height };
+  return { d: best, height, wide };
 }
 export const toPath = (x, z) => beside(pathLine, x, z).d;
-export const toRiver = (x, z) => beside(riverLine, x, z).d;
+export const toRiver = (x, z) => { const { d, wide } = beside(riverLine, x, z); return d - wide; };      // metres from the water's edge, below 0 in the water
 export const inLake = (x, z, extra = 0) => Math.hypot((x - LAKE.x) / (LAKE.rx + extra), (z - LAKE.z) / (LAKE.rz + extra)) < 1.03;
 export function pathX(z) { let i = 0; while (i < pathLine.length - 2 && pathLine[i + 1][2] > z) i++; const p = pathLine[i], q = pathLine[i + 1]; return lerp(p[0], q[0], clamp((z - p[2]) / (q[2] - p[2]), 0, 1)); }
 // True where a tree would stand in front of something worth seeing: [from x, from z, to x, to z, half width at the far end]
-const SIGHTS = [[0, 30, 10, -235, 48], [8, -120, 30, -235, 26], [-6, -500, 47, -545, 32], [-32, -735, -10, -1000, 110], [-104, -930, 60, -800, 70]];
+const SIGHTS = [[0, 30, 10, -235, 48], [8, -120, 30, -235, 26], [-6, -500, 62, -575, 44], [-32, -735, -40, -1010, 40], [-104, -930, 60, -800, 26], [-47, -1050, 12, -850, 62]];
 export const blocksView = (x, z) => SIGHTS.some(([x1, z1, x2, z2, wide]) => {
   const dx = x2 - x1, dz = z2 - z1, l = Math.hypot(dx, dz), along = ((x - x1) * dx + (z - z1) * dz) / l, across = Math.abs((x - x1) * dz - (z - z1) * dx) / l;
   return along > -4 && along < l * 1.1 && across < 4 + wide * along / l;

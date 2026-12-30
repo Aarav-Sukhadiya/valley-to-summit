@@ -47,7 +47,7 @@ static float ridged(float x, float y, int octaves, int s) {
 }
 
 /* ---------- Route, river, lake and falls, from route.json ---------- */
-static float route[512][3], river[512][3], lake[5], falls[5]; static int routes, rivers, knots = 1;
+static float route[512][3], river[512][3], wide_[64], lake[5], falls[5]; static int routes, rivers, knots = 1;
 static int numbers(const char *text, const char *key, float *out, int most) {
   const char *p = strstr(text, key); int n = 0, depth = 0; p = strchr(p, ':') + 1;
   for (; *p; p++) {
@@ -76,6 +76,7 @@ static int curve(float (*line)[3], int n) {
   }
   memcpy(line[out], from[n - 1], sizeof *from); return out + 1;
 }
+static float riverWidth(float at) { int i = (int)at; return mix(wide_[i], wide_[i + 1], at - i); }      /* half of it, in metres */
 static float bump(float v, float a, float b, float soft) { return smooth(v, a - soft, a) * (1 - smooth(v, b, b + soft)); }
 
 /* ---------- The mountains before the rain ---------- */
@@ -86,6 +87,7 @@ static float wild(float x, float z, int fine) {
 }
 static float land(float x, float z) {
   float h, along, d = beside(route, routes, x, z, &h, &along), w = wild(x, z, 2);
+  if (z > -520) { float wl, at, rd = beside(river, rivers, x, z, &wl, &at) - riverWidth(at); d = mix(d, fminf(d, fmaxf(rd, 0) + 8), smooth(z, -520, -440)); }      /* the valley floor is as wide as path and river together */
   float off = smooth(d, 30, 260), real = z; z += off * (230 * noise(x / 420, z / 420, 400) + 90 * noise(x / 160, z / 160, 401));      /* nothing runs in straight lines */
   d *= 1 + off * (0.42f * noise(x / 300, real / 300, 402) + 0.16f * noise(x / 110, real / 110, 403));
   float ridge = bump(z, -1370, -1180, 90), peak = 1 - smooth(z, -1820, -1700), glacier = bump(z, -1700, -1440, 60), basin = bump(z, -930, -740, 80);
@@ -157,7 +159,7 @@ static float sample(float *map, int n, float size, float x, float z) {       /* 
 static float finish(float x, float z, float h, float steep, float *glacierMask) {
   /* crags: steep rock breaks into ribs and ledges */
   float hard = smooth(steep, 0.7f, 1.5f), cx = x + 14 * noise(x / 50, z / 50, 500), cz = z + 14 * noise(x / 50, z / 50, 501);
-  h += hard * (11 * (ridged(cx / 62, cz / 62, 4, 510) - 0.45f) + 5 * (ridged(cx / 21, cz / 21, 3, 520) - 0.45f)); { float ledge = h / 13 + 0.9f * noise(x / 70, z / 70, 530); h += hard * 3.4f * sinf(ledge * 6.2831853f) * 0.55f; }
+  h += hard * (17 * (ridged(cx / 74, cz / 74, 5, 510) - 0.45f) + 7 * (ridged(cx / 24, cz / 24, 3, 520) - 0.45f)); { float ledge = h / 13 + 0.9f * noise(x / 70, z / 70, 530); h += hard * 0.9f * sinf(ledge * 6.2831853f) * (0.5f + 0.5f * noise(x / 90, z / 90, 531)); }
   float level, along, d = beside(route, routes, x, z, &level, &along);
   /* glacier: smooth ice with crevasses across it, but not under the visitor's feet */
   float gz = z + smooth(d, 15, 80) * 50 * noise(x / 60, z / 60, 410);
@@ -169,14 +171,14 @@ static float finish(float x, float z, float h, float steep, float *glacierMask) 
   }
   *glacierMask = g;
   /* the falls: a round hollow with cliffs at the back */
-  float fx = x - falls[0], fz = z - falls[1], r = hypotf(fx, fz), back = smooth(-fz / (r + 0.01f), -0.25f, 0.3f), rim = falls[2] + 3 * noise(x / 9, z / 9, 300) + 1.5f * noise(x / 4, z / 4, 301);
-  float top = falls[3] + 0.9f + fabsf(fx) * 0.22f * smooth(fabsf(fx), 5, 30) + 3 * noise(x / 14, z / 14, 310) * smooth(fabsf(fx), 5, 14);
-  float step = 0.62f * smooth(r, rim, rim + 7) + 0.38f * smooth(r, rim + 7, rim + 12);
-  float hollow = mix(falls[4] - 2.2f + 3.2f * smooth(r, falls[2] - 9, falls[2] - 1), top, step * back);
+  float fx = x - falls[0], fz = z - falls[1], r = hypotf(fx, fz), back = smooth(-fz / (r + 0.01f), -0.25f, 0.3f), rim = falls[2] + 4.5f * noise(x / 13, z / 13, 300) + 1.6f * noise(x / 5, z / 5, 301);
+  float top = falls[3] - 0.7f + fabsf(fx) * 0.24f * smooth(fabsf(fx), 21, 44) + 4 * noise(x / 16, z / 16, 310) * smooth(fabsf(fx), 20, 30) + 1.0f * noise(x / 5, 3, 311);
+  float step = 0.20f * smooth(r, rim - 4, rim) + 0.66f * smooth(r, rim + 2, rim + 9) + 0.14f * smooth(r, rim + 11, rim + 16);
+  float hollow = mix(falls[4] - 2.2f + 3.2f * smooth(r, falls[2] - 12, falls[2] - 2), top, step * back);
   h = mix(hollow, h, mix(smooth(r, falls[2] + 6, falls[2] + 38), smooth(r, falls[2] + 26, falls[2] + 75), back));
   /* open ground between the path and the falls */
-  float s = clampf((z + 500) / -40, 0, 1), sx = mix(-6, falls[0], s), sz = mix(-500, falls[1], s), wide = hypotf(x - sx, z - sz);
-  if (r > falls[2]) h = mix(fminf(h, mix(80.5f, 78.5f, s)), h, smooth(wide, 12, 26));
+  float s = clampf(((x + 6) * 68 + (z + 500) * -60) / (68 * 68 + 60 * 60), 0, 1), sx = mix(-6, falls[0], s), sz = mix(-500, falls[1], s), wide = hypotf(x - sx, z - sz);
+  if (r > falls[2] - 3) h = mix(fminf(h, mix(80.5f, falls[4] + 1.2f, smooth(s, 0.05f, 0.62f))), h, smooth(wide, 20, 46));
   /* the lake */
   float lx = (x - lake[0]) / lake[2], lz = (z - lake[1]) / lake[3], e = hypotf(lx, lz) + 0.10f * fbm(x / 45, z / 45, 3, 320);
   float shore = lake[4] + 0.35f + (e - 1) * 9;
@@ -185,11 +187,13 @@ static float finish(float x, float z, float h, float steep, float *glacierMask) 
   /* the path */
   float foot = smooth(d, 1.8f, 9 + 26 * smooth(fabsf(h - level), 0, 25)); h = mix(level + 0.12f * noise(x / 3, z / 3, 330), h, foot);
   if (e < 1.0f) h = mix(h, fminf(h, lake[4] + 0.35f - 16 * smooth(1 - e, 0, 0.55f) - 3 * (1 - e)), smooth(d, 2.5f, 6));      /* water comes right up to it */
+  /* the ice cave's floor, slightly hollow */
+  h = mix(level - 0.15f + 0.012f * d * d + 0.25f * noise(x / 3.5f, z / 3.5f, 351) * smooth(d, 1, 4), h, 1 - bump(z, -1636, -1562, 14) * (1 - smooth(d, 10, 17)));
   /* a level shelf for the high camp */
-  h = mix(497.4f + 0.2f * noise(x / 4, z / 4, 350), h, smooth(hypotf(x - 2, z + 1807), 10, 21));
+  h = mix(497.4f + 0.2f * noise(x / 4, z / 4, 350), h, smooth(hypotf(x - 4.5f, z + 1807), 10, 21));
   /* the river bed */
-  float wl, at, rd = beside(river, rivers, x, z, &wl, &at), w = 3.2f + 3.8f * smooth(at, 7, 11) + 0.8f * noise(x / 11, z / 11, 340);
-  if (r > falls[2] - 4 || z > falls[1]) { float bed = wl - 1.3f * (1 - smooth(rd, w * 0.35f, w)) + 0.7f * smooth(rd, w, w + 3); if (at < 4 || at > 5) h = mix(bed, h, smooth(rd, w + 1, w + 12 + 8 * smooth(at, 9, 11))); }
+  float wl, at, rd = beside(river, rivers, x, z, &wl, &at), w = riverWidth(at) * (1 + 0.16f * noise(x / 34, z / 34, 340)) + 1.2f * noise(x / 9, z / 9, 341);
+  if (r > falls[2] - 4 || z > falls[1]) { float bed = wl - 2.4f * (1 - smooth(rd, w * 0.30f, w)) + 0.9f * smooth(rd, w, w + 5) + 0.5f * noise(x / 6, z / 6, 342) * smooth(rd, w * 0.4f, w * 0.8f) * (1 - smooth(rd, w, w + 4)); if (at < 4 || at > 5) h = mix(bed, h, smooth(rd, w + 1, w + 13 + 9 * smooth(at, 9, 12))); }
   return h;
 }
 
@@ -200,7 +204,7 @@ static void store(FILE *f, float *map, int n) {
 }
 int main(int argc, char **argv) {
   static char text[20000]; FILE *in = fopen(argv[1], "rb"); fread(text, 1, sizeof text - 1, in); fclose(in);
-  routes = numbers(text, "\"route\"", route[0], 192) / 3; rivers = numbers(text, "\"river\"", river[0], 192) / 3; numbers(text, "\"lake\"", lake, 5); numbers(text, "\"falls\"", falls, 5);
+  routes = numbers(text, "\"route\"", route[0], 192) / 3; { static float four[256]; rivers = numbers(text, "\"river\"", four, 256) / 4; for (int i = 0; i < rivers; i++) { memcpy(river[i], four + i * 4, 12); wide_[i] = four[i * 4 + 3]; } wide_[rivers] = wide_[rivers - 1]; } numbers(text, "\"lake\"", lake, 5); numbers(text, "\"falls\"", falls, 5);
   routes = curve(route, routes); knots = 6; rivers = curve(river, rivers);
 
   float cell = FAR_SIZE / FAR;

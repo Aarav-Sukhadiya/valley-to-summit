@@ -1,142 +1,88 @@
-// Conifers, grass and flowers.
+// Conifers, and everything that grows under them: grasses, flowers, herbs, ferns and bushes.
+// All of it from scans, drawn finely nearby and as pictures of itself further away.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { alpine, shadowTwin, shared } from './air.js';
 import { between, blocksView, clamp, groundHeight, heightGLSL, inLake, noise, random, slopeGLSL, smoothstep, steepness, toPath, toRiver, withSeed, FALLS } from './world.js';
 import { groundKindGLSL } from './ground.js';
+import { plain } from './lod.js';
 
 // ---------- Settings ----------
-const TREE_GAP = 5.4;                  // metres between trees where the forest is thick
-const NEAR_TREES = 105;                // metres within which trees are real shapes, further out they are pictures
-const GRASS = 62000, GRASS_VIEW = 46;
-const FLOWERS = 5200, FLOWER_VIEW = 34;
-
-// ---------- One branch, painted ----------
-// Seen from above: a stem with side twigs, all covered in needles.
-function branchPicture() {
-  const c = document.createElement('canvas'); c.width = 512; c.height = 1024;
-  const g = c.getContext('2d');
-  g.lineCap = 'round';
-  const line = (x1, y1, x2, y2, w, style) => { g.strokeStyle = style; g.lineWidth = w; g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke(); };
-  const twig = (x, y, angle, length, w, tip) => {
-    const steps = Math.ceil(length / 2.4);
-    const at = i => { const t = i / steps, bend = angle + Math.sin(t * 2.5 + x) * 0.07; return [x + Math.sin(bend) * length * t, y - Math.cos(bend) * length * t]; };
-    line(x, y, ...at(steps), w, 'rgb(74,54,36)');
-    for (let i = 1; i <= steps; i++) {
-      const [px, py] = at(i), t = i / steps;
-      for (const side of [-1, 1]) for (let k = 0; k < 2; k++) {
-        const a = angle + side * between(0.55, 1.15) * (1 - t * 0.35), l = between(13, 21) * (1 - t * 0.25), light = between(0.62, 1.12) * (0.82 + 0.34 * t * tip);
-        line(px, py, px + Math.sin(a) * l, py - Math.cos(a) * l, 2.1, `rgb(${58 * light | 0},${88 * light | 0},${(46 + between(-4, 12)) * light | 0})`);
-      }
-    }
-  };
-  for (let i = 0; i < 21; i++) {
-    const t = i / 21, y = 990 - t * 900, reach = Math.sin(Math.min(1, 0.30 + t * 1.2) * Math.PI * 0.52) * (1 - t) ** 0.62 * 245 + 22;
-    for (const side of [-1, 1]) twig(256, y + between(-8, 8), side * between(0.72, 0.98), reach * between(0.82, 1.08), 3.5, 1);
-  }
-  twig(256, 1010, 0, 960, 7, 1);
-  // Spread the colour into the see-through part, so edges don't turn dark when it is drawn small.
-  const picture = g.getImageData(0, 0, 512, 1024), d = picture.data;
-  for (let i = 0; i < d.length; i += 4) if (d[i + 3] < 20) { d[i] = 50; d[i + 1] = 74; d[i + 2] = 42; }
-  const t = new THREE.DataTexture(new Uint8Array(d.buffer.slice(0)), 512, 1024, THREE.RGBAFormat);
-  t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 8; t.needsUpdate = true;
-  return t;                            // row 0 is the tip of the branch
-}
-
-// A tree one unit tall. Its colour attribute darkens the inside.
-function conifer({ whorls, wide, first, droop, gaps, taper }) {
-  const p = [], n = [], uv = [], shade = [], index = [];
-  const v = new THREE.Vector3(), out = new THREE.Vector3(), side = new THREE.Vector3(), normal = new THREE.Vector3();
-  for (let w = 0; w < whorls; w++) {
-    const t = w / (whorls - 1), h = first + (0.985 - first) * t ** 0.92, count = t > 0.93 ? 4 : t > 0.6 ? 5 : 7;
-    const length = wide * ((1 - t) ** taper * 0.94 + 0.05) * (t < 0.12 ? 0.62 + 3.1 * t : 1), turn = w * 2.4 + between(0, 0.6);
-    for (let b = 0; b < count; b++) {
-      if (random() < gaps) continue;
-      const a = turn + b / count * Math.PI * 2 + between(-0.22, 0.22), l = length * between(0.76, 1.14), sag = droop * between(0.7, 1.3) * (1.1 - t * 1.5), wideB = l * 0.40 + 0.012, roll = between(-0.35, 0.35);
-      out.set(Math.cos(a), 0, Math.sin(a)); side.set(-Math.sin(a), roll, Math.cos(a)).normalize();
-      const start = p.length / 3, PARTS = 3;
-      for (let k = 0; k <= PARTS; k++) {
-        const s = k / PARTS, y = h + l * (0.10 * (t > 0.6 ? 2.6 : 1) * s - sag * s * s + 0.16 * droop * s ** 4);
-        for (const e of [-1, 0, 1]) {      // slightly folded along the stem
-          v.copy(out).multiplyScalar(l * s).addScaledVector(side, e * wideB); v.y += y - Math.abs(e) * wideB * 0.34;
-          p.push(v.x, v.y, v.z);
-          normal.copy(out).multiplyScalar(0.75 * s + 0.15).addScaledVector(side, e * 0.45); normal.y += 0.75; normal.normalize();
-          n.push(normal.x, normal.y, normal.z);
-          uv.push(0.5 + e * 0.5, 1 - s);
-          const dark = clamp(0.24 + 0.86 * s ** 0.8, 0, 1) * (0.72 + 0.28 * t); shade.push(dark, dark, dark);
-        }
-        if (k) for (const c of [0, 1]) { const a0 = start + (k - 1) * 3 + c, b0 = a0 + 3; index.push(a0, b0, a0 + 1, a0 + 1, b0, b0 + 1); }
-      }
-    }
-  }
-  const g = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(p, 3)).setAttribute('normal', new THREE.Float32BufferAttribute(n, 3))
-    .setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)).setAttribute('color', new THREE.Float32BufferAttribute(shade, 3));
-  g.setIndex(index);
-  const trunk = new THREE.CylinderGeometry(0.0015, 0.0135, 1.02, 7, 5); trunk.translate(0, 0.47, 0);
-  const at = trunk.attributes.position;
-  for (let i = 0; i < at.count; i++) if (at.getY(i) < 0.02) { at.setX(i, at.getX(i) * 1.7); at.setZ(i, at.getZ(i) * 1.7); }
-  return { leaves: g, trunk };
-}
+const TREE_GAP = 4.7;                  // metres between trees where the forest is thick
+const TREE_LEVELS = [28, 95];          // metres up to which trees are drawn in full, and simpler; beyond that they are pictures
+const TREE_LINE = 214;                 // height where trees give up
 
 // ---------- The forest ----------
-export function makeForest({ scene, renderer, bark, drawOnce }) {
-  const branch = withSeed(21, branchPicture);
-  const kinds = withSeed(33, () => [
-    conifer({ whorls: 27, wide: 0.175, first: 0.10, droop: 0.50, gaps: 0.06, taper: 0.82 }),      // spruce
-    conifer({ whorls: 24, wide: 0.215, first: 0.06, droop: 0.34, gaps: 0.05, taper: 0.90 }),      // fir
-    conifer({ whorls: 21, wide: 0.165, first: 0.26, droop: 0.42, gaps: 0.24, taper: 0.66 }),      // old and thin
-  ]);
+// Nine trees, three of each kind. They were made from Poly Haven scans.
+const KINDS = ['spruce_a', 'spruce_b', 'spruce_c', 'fir_a', 'fir_b', 'fir_c', 'pine_a', 'pine_b', 'pine_c'];
+export function makeForest({ scene, renderer, bark, needles, models, drawOnce }) {
+  // One unit tall, standing on the ground.
+  const kinds = KINDS.map(name => {
+    const model = models[name.split('_')[0]], levels = [0, 1].map(level => {
+      const node = model.getObjectByName(`${name}_${level}`), out = {};
+      model.updateMatrixWorld(true);
+      node.traverse(m => { if (m.isMesh) out[m.material.name] = plain(m.geometry).clone().applyMatrix4(m.matrixWorld); });
+      return out;
+    });
+    levels[0].needles.computeBoundingBox();
+    const tall = levels[0].needles.boundingBox.max.y;
+    for (const l of levels) for (const g of Object.values(l)) g.scale(1 / tall, 1 / tall, 1 / tall);
+    return { levels, tall };
+  });
 
   // Where trees stand.
   const trees = withSeed(55, () => {
     const list = [];
-    for (let z = 330; z > -1090; z -= TREE_GAP) for (let x = -720; x < 720; x += TREE_GAP) {
-      const tx = x + between(-0.48, 0.48) * TREE_GAP, tz = z + between(-0.48, 0.48) * TREE_GAP, r1 = random(), r2 = random(), r3 = random(), r4 = random();
-      const y = groundHeight(tx, tz), line = 178 + noise(tx * 0.008, tz * 0.008) * 34;
-      if (y > line + 26) continue;
+    for (let z = 330; z > -1110; z -= TREE_GAP) for (let x = -720; x < 720; x += TREE_GAP) {
+      const tx = x + between(-0.48, 0.48) * TREE_GAP, tz = z + between(-0.48, 0.48) * TREE_GAP, r1 = random(), r2 = random(), r3 = random(), r4 = random(), r5 = random();
+      const y = groundHeight(tx, tz), line = TREE_LINE + noise(tx * 0.008, tz * 0.008) * 26;
+      if (y > line + 22) continue;
       const patch = noise(tx * 0.014, tz * 0.014, 3) * 0.6 + noise(tx * 0.05, tz * 0.05, 6) * 0.3;
-      const thick = smoothstep(y, 8, 30) * (1 - smoothstep(y, line - 40, line + 26)) * clamp(0.92 + patch * 0.9, 0, 1) + 0.03 * (y < 40);
+      const thick = smoothstep(y, 8, 30) * (1 - smoothstep(y, line - 34, line + 22)) * clamp(0.95 + patch * 0.8, 0, 1) + 0.035 * (y < 40);
       if (r1 > thick) continue;
-      const path = Math.abs(tx) < 180 ? toPath(tx, tz) : 99;
-      if (path < 2.6 + r2 * 2.2 || inLake(tx, tz, 7) || Math.hypot(tx - FALLS.x, tz - FALLS.z) < FALLS.r + 9 || (Math.abs(tx - 45) < 60 && toRiver(tx, tz) < 8) || blocksView(tx, tz) || steepness(tx, tz) > 1.05) continue;
-      const high = smoothstep(y, line - 70, line + 20);       // smaller towards the tree line
-      list.push({ x: tx, y: y - 0.15, z: tz, size: (8 + 15 * r3 ** 1.4) * (1 - 0.66 * high), turn: r4 * 6.283, kind: r2 < 0.5 ? 0 : r2 < 0.84 ? 1 : 2, tint: 0.72 + 0.5 * ((r1 / thick * 7.3) % 1) });
+      const path = Math.abs(tx) < 180 ? toPath(tx, tz) : 99, near = path < 70;
+      if (path < 2.4 + r2 * 2.2 || inLake(tx, tz, 6) || Math.hypot(tx - FALLS.x, tz - FALLS.z) < FALLS.r + 10 || (Math.abs(tx - 62) < 90 && toRiver(tx, tz) < 3 + r5 * 5) || blocksView(tx, tz) || steepness(tx, tz) > 1.15) continue;
+      const high = smoothstep(y, line - 60, line + 16);       // smaller towards the tree line
+      const young = near && r5 < 0.30;                        // saplings fill the gaps you walk past
+      // pines like the lake and dry slopes, firs the deep forest, spruces everywhere
+      const pines = clamp(0.20 + noise(tx * 0.011, tz * 0.011, 12) * 0.5 + 0.18 * smoothstep(y, 130, 160), 0.04, 0.6), firs = 0.24 * (1 - high) * smoothstep(y, 20, 45);
+      const family = young ? 0 : r2 < pines * (1 - high) ? 2 : r2 < pines * (1 - high) + firs ? 1 : 0;
+      const size = young ? 0.9 + 4.2 * r3 ** 2 : family === 0 ? (6 + 14 * r3 ** 1.2) * (1 - 0.68 * high) : (12 + 11 * r3) * (1 - 0.5 * high);
+      list.push({ x: tx, y: y - 0.12, z: tz, size, turn: r4 * 6.283, kind: family * 3 + Math.floor(r5 * 29.99) % 3, tint: 0.74 + 0.5 * ((r1 / thick * 7.3) % 1) });
     }
     return list;
   });
 
-  // Real shapes for the nearest trees, picked again as you walk.
-  const look = { sway: 0.0045, snow: 0.75, through: 0.55, paint: 'diffuseColor.rgb *= vec3(0.86, 0.95, 0.72);' };
-  const leafMaterial = alpine(new THREE.MeshStandardMaterial({ map: branch, alphaTest: 0.38, side: THREE.DoubleSide, vertexColors: true, roughness: 0.86, alphaToCoverage: true }), {
-    ...look, bump: 'normal = normalize(normal * (gl_FrontFacing ? 1.0 : -1.0));' });      // lit by the shape of the crown, not the side of each leaf
-  const leafShadow = shadowTwin({ sway: look.sway }, { map: branch, alphaTest: 0.38, side: THREE.DoubleSide });
-  const trunkMaterial = alpine(new THREE.MeshStandardMaterial({ ...bark, roughness: 0.95, color: 0x9a8878 }), { sway: look.sway });
-  const MOST = 900;
-  const near = kinds.map(({ leaves, trunk }) => [[leaves, leafMaterial], [trunk, trunkMaterial]].map(([geometry, material]) => {
-    const mesh = new THREE.InstancedMesh(geometry, material, MOST);
-    mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MOST * 3), 3);
-    mesh.frustumCulled = false; mesh.castShadow = mesh.receiveShadow = true; mesh.count = 0;
+  const sway = 0.0045, look = { sway, snow: 0.75, through: 0.5 };
+  const leafMaterial = alpine(new THREE.MeshStandardMaterial({ map: needles, alphaTest: 0.36, side: THREE.DoubleSide, vertexColors: true, roughness: 0.82, alphaToCoverage: true }), {
+    ...look, bump: 'normal = normalize(vNormal);', paint: 'diffuseColor.rgb *= 1.05; diffuseColor.a = clamp(diffuseColor.a * (1.0 + 0.045 * distance(vWorldP, uEye)), 0.0, 1.0);' });      // lit by the shape of the crown, not the side of each card
+  const leafShadow = shadowTwin({ sway }, { map: needles, alphaTest: 0.36, side: THREE.DoubleSide });
+  const woodMaterial = alpine(new THREE.MeshStandardMaterial({ ...bark, vertexColors: true, roughness: 0.95, color: 0xa89888 }), { sway, paint: 'diffuseColor.rgb *= 0.8 + 0.4 * noise3(vWorldP * 1.7); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.045, 0.07, 0.02), 0.6 * smoothstep(0.45, 0.75, noise3(vWorldP * vec3(3.0, 0.8, 3.0))) * step(vWorldP.y, 150.0));' });
+  const MOST = [110, 460];
+  const near = kinds.map(({ levels }) => levels.map((geometries, level) => [['needles', leafMaterial], ['wood', woodMaterial]].map(([name, material]) => {
+    const mesh = new THREE.InstancedMesh(geometries[name], material, MOST[level]);
+    mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MOST[level] * 3), 3);
+    mesh.frustumCulled = false; mesh.receiveShadow = mesh.castShadow = true; mesh.count = 0;
     if (material === leafMaterial) mesh.customDepthMaterial = leafShadow;
     scene.add(mesh);
     return mesh;
-  }));
+  })));
 
-  // Pictures of the three kinds, side by side, for all the others.
-  const W = 384, HIGH = 1024, atlas = new THREE.WebGLRenderTarget(W * 3, HIGH, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, samples: 4, type: THREE.HalfFloatType });
+  // Pictures of all kinds, side by side, for the forest further away.
+  const N = KINDS.length, HALF = 0.34, atlas = new THREE.WebGLRenderTarget(288 * N, 848, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, samples: 4, type: THREE.HalfFloatType });
   atlas.texture.anisotropy = 4;
   {
-    const stage = new THREE.Scene(), eye = new THREE.OrthographicCamera(-0.7, 0.7, 1.0, 0, 0, 4);
-    eye.position.set(0, 0, 2); eye.left = -0.24 * 3; eye.right = 0.24 * 3; eye.updateProjectionMatrix();
-    const flat = new THREE.MeshBasicMaterial({ map: branch, alphaTest: 0.3, side: THREE.DoubleSide, vertexColors: true }), wood = new THREE.MeshBasicMaterial({ color: 0x3a2c20 });
-    kinds.forEach(({ leaves, trunk }, k) => { for (const mesh of [new THREE.Mesh(leaves, flat), new THREE.Mesh(trunk, wood)]) { mesh.position.x = (k - 1) * 0.48; stage.add(mesh); } });
+    const stage = new THREE.Scene(), eye = new THREE.OrthographicCamera(-HALF * N, HALF * N, 1, 0, 0, 4);
+    eye.position.set(0, 0, 2);
+    const flat = new THREE.MeshBasicMaterial({ map: needles, alphaTest: 0.3, side: THREE.DoubleSide, vertexColors: true }), wood = new THREE.MeshBasicMaterial({ color: 0x43372b });
+    kinds.forEach(({ levels }, k) => { for (const mesh of [new THREE.Mesh(levels[0].needles, flat), new THREE.Mesh(levels[0].wood, wood)]) { mesh.position.x = (k * 2 + 1 - N) * HALF; stage.add(mesh); } });
     drawOnce(() => {
       const before = renderer.getClearColor(new THREE.Color()), alpha = renderer.getClearAlpha();
-      renderer.setRenderTarget(atlas); renderer.setClearColor(0x141d0c, 0); renderer.clear(); renderer.render(stage, eye);
+      renderer.setRenderTarget(atlas); renderer.setClearColor(0x1a2412, 0); renderer.clear(); renderer.render(stage, eye);
       renderer.setRenderTarget(null); renderer.setClearColor(before, alpha);
     });
   }
   const quad = new THREE.InstancedBufferGeometry();
-  quad.setAttribute('position', new THREE.Float32BufferAttribute([-0.24, 0, 0, 0.24, 0, 0, 0.24, 1, 0, -0.24, 1, 0], 3));
+  quad.setAttribute('position', new THREE.Float32BufferAttribute([-HALF, 0, 0, HALF, 0, 0, HALF, 1, 0, -HALF, 1, 0], 3));
   quad.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], 3));
   quad.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
   quad.setIndex([0, 1, 2, 0, 2, 3]);
@@ -144,15 +90,16 @@ export function makeForest({ scene, renderer, bark, drawOnce }) {
   trees.forEach((t, i) => { spots.set([t.x, t.y, t.z, t.size], i * 4); looks.set([t.kind, t.tint], i * 2); });
   quad.setAttribute('aSpot', new THREE.InstancedBufferAttribute(spots, 4)); quad.setAttribute('aLook', new THREE.InstancedBufferAttribute(looks, 2));
   quad.instanceCount = trees.length;
+  const uCentre = { value: new THREE.Vector2(1e9, 0) };          // the same centre as the real trees, so none is missing or drawn twice
   const pictures = new THREE.Mesh(quad, alpine(new THREE.MeshStandardMaterial({ map: atlas.texture, alphaTest: 0.36, roughness: 0.9, alphaToCoverage: true, side: THREE.DoubleSide }), {
-    snow: 0.6, through: 0.35,
-    head: 'attribute vec4 aSpot; attribute vec2 aLook; varying vec3 vSide; varying vec2 vCard; varying float vTint;',
+    snow: 0.6, through: 0.35, uniforms: { uCentre },
+    head: 'attribute vec4 aSpot; attribute vec2 aLook; uniform vec2 uCentre; varying vec3 vSide; varying vec2 vCard; varying float vTint;',
     // Turned to face the eye; folded away where the real shape stands.
     body: /* glsl */`{ vec2 to = normalize(cameraPosition.xz - aSpot.xz); vec3 side = vec3(to.y, 0.0, -to.x); vSide = side; vTint = aLook.y; float flip = mod(floor(aLook.y * 91.0), 2.0) * 2.0 - 1.0; vCard = vec2((uv.x * 2.0 - 1.0) * flip, uv.y);
-      float away = distance(uEye.xz, aSpot.xz), show = step(${NEAR_TREES.toFixed(1)}, away);
-      transformed = aSpot.xyz + (side * position.x * flip + vec3(0.0, position.y, 0.0)) * aSpot.w * show; vMapUv = vec2((uv.x + aLook.x) / 3.0, uv.y); }`,
+      float show = step(${TREE_LEVELS[1].toFixed(1)}, distance(uCentre, aSpot.xz));
+      transformed = aSpot.xyz + (side * position.x * flip + vec3(0.0, position.y, 0.0)) * aSpot.w * show; vMapUv = vec2((uv.x + aLook.x) / ${N}.0, uv.y); }`,
     top: 'varying vec3 vSide; varying vec2 vCard; varying float vTint;',
-    paint: 'diffuseColor.rgb = diffuseColor.rgb / max(diffuseColor.a, 0.3) * vec3(0.86, 0.95, 0.72) * vTint; vec3 cardUp = vec3(0.0, 1.0, 0.0);',
+    paint: 'diffuseColor.rgb = diffuseColor.rgb / max(diffuseColor.a, 0.3) * 1.05 * vTint; diffuseColor.a = clamp(diffuseColor.a * (1.0 + 0.0025 * distance(vWorldP, uEye)), 0.0, 1.0); vec3 cardUp = vec3(0.0, 1.0, 0.0);',
     bump: 'normal = normalize((viewMatrix * vec4(normalize(vSide * vCard.x * 1.1 + cross(vSide, cardUp) * 0.75 * sqrt(max(0.0, 1.0 - vCard.x * vCard.x)) + cardUp * 0.62), 0.0)).xyz);',
   }));
   pictures.frustumCulled = false; pictures.receiveShadow = false;
@@ -161,88 +108,148 @@ export function makeForest({ scene, renderer, bark, drawOnce }) {
   // Trees by square of land, to find the near ones quickly.
   const SQUARE = 40, land = new Map();
   for (const t of trees) { const key = `${Math.floor(t.x / SQUARE)},${Math.floor(t.z / SQUARE)}`; land.has(key) ? land.get(key).push(t) : land.set(key, [t]); }
-  const at = new THREE.Vector2(1e9, 0), dummy = new THREE.Object3D(), tone = new THREE.Color();
+  const at = new THREE.Vector4(1e9, 0, 0, 0), dummy = new THREE.Object3D(), tone = new THREE.Color();
   return {
     count: trees.length, trees,
-    follow(x, z) {
-      if (Math.hypot(x - at.x, z - at.y) < 0.01) return;
-      at.set(x, z);
-      const filled = [0, 0, 0], reach = Math.ceil(NEAR_TREES / SQUARE), cx = Math.floor(x / SQUARE), cz = Math.floor(z / SQUARE);
+    // x, z: the eye. dx, dz: which way it looks. wide: cosine of half the width of view.
+    follow(x, z, dx, dz, wide) {
+      if (Math.hypot(x - at.x, z - at.y) < 1.5 && dx * at.z + dz * at.w > 0.996) return;
+      at.set(x, z, dx, dz); uCentre.value.set(x, z);
+      const filled = KINDS.map(() => [0, 0]), far = TREE_LEVELS[1], reach = Math.ceil(far / SQUARE), cx = Math.floor(x / SQUARE), cz = Math.floor(z / SQUARE);
       for (let i = -reach; i <= reach; i++) for (let j = -reach; j <= reach; j++) for (const t of land.get(`${cx + i},${cz + j}`) ?? []) {
-        if (Math.hypot(t.x - x, t.z - z) >= NEAR_TREES || filled[t.kind] >= MOST) continue;
-        const k = filled[t.kind]++;
-        dummy.position.set(t.x, t.y, t.z); dummy.rotation.y = t.turn; dummy.scale.set(t.size, t.size, t.size); dummy.updateMatrix();
-        for (const mesh of near[t.kind]) { mesh.setMatrixAt(k, dummy.matrix); mesh.setColorAt(k, tone.setScalar(t.tint)); }
+        const ox = t.x - x, oz = t.z - z, d = Math.hypot(ox, oz); if (d >= far) continue;
+        if (d > 50 && ox * dx + oz * dz < d * (wide - 0.22)) continue;        // behind the eye, and too far for its shadow to show
+        let level = d < TREE_LEVELS[0] ? 0 : 1; const count = filled[t.kind];
+        if (!level && count[0] >= MOST[0]) level = 1;
+        if (count[level] >= MOST[level]) continue;
+        const k = count[level]++;
+        dummy.position.set(t.x, t.y, t.z); dummy.rotation.y = t.turn; dummy.scale.setScalar(t.size); dummy.updateMatrix();
+        for (const mesh of near[t.kind][level]) { mesh.setMatrixAt(k, dummy.matrix); mesh.setColorAt(k, tone.setScalar(t.tint)); }
       }
-      near.forEach((pair, k) => pair.forEach(mesh => { mesh.count = filled[k]; mesh.visible = filled[k] > 0; mesh.instanceMatrix.needsUpdate = mesh.instanceColor.needsUpdate = true; }));
+      near.forEach((levels, kind) => levels.forEach((pair, level) => pair.forEach(mesh => { const n = filled[kind][level]; mesh.count = n; mesh.visible = n > 0; if (!n) return;
+        for (const a of [mesh.instanceMatrix, mesh.instanceColor]) { a.clearUpdateRanges(); a.addUpdateRange(0, n * a.itemSize); a.needsUpdate = true; } })));
     },
   };
 }
 
-// ---------- Grass and flowers ----------
-// One patch travels with the camera: plants that fall off the back come in at the front, always at the same spots on the land.
-function carpet(geometry, count, view, material, { keep, size, look, sway }) {
-  const g = new THREE.InstancedBufferGeometry(); g.index = geometry.index; Object.assign(g.attributes, geometry.attributes);
-  const spots = new Float32Array(count * 4);
-  for (let i = 0; i < count; i++) spots.set([random(), random(), random(), random()], i * 4);
-  g.setAttribute('aSpot', new THREE.InstancedBufferAttribute(spots, 4)); g.instanceCount = count;
-  const mesh = new THREE.Mesh(g, alpine(material, {
-    through: 0.5,
-    head: `attribute vec4 aSpot; varying vec4 vSpot; varying float vUp; varying vec3 vRoot; ${heightGLSL} ${slopeGLSL}
-      uniform sampler2D uPath; uniform vec3 uWalker;
-      float hash2(vec2 p) { uvec2 q = uvec2(ivec2(floor(p))); uint h = q.x * 374761393u + q.y * 668265263u; h = (h ^ (h >> 13)) * 1274126177u; h ^= h >> 16; return float(h & 0xffffffu) / 16777216.0; }
-      float noise2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hash2(i), hash2(i + vec2(1, 0)), f.x), mix(hash2(i + vec2(0, 1)), hash2(i + vec2(1, 1)), f.x), f.y); }
-      float fbm2(vec2 p) { float a = 0.5, t = 0.0; for (int i = 0; i < 5; i++) { t += a * noise2(p); a *= 0.5; p = mat2(1.6, 1.2, -1.2, 1.6) * p; } return t; }
-      ${groundKindGLSL}`,
-    body: /* glsl */`{
-      const float V = ${view.toFixed(1)}; vec2 root = uEye.xz + mod(aSpot.xy * V * 2.0 - uEye.xz + V, vec2(V * 2.0)) - V;
-      float y = groundHeight(root); vec2 slope = groundSlope(root); vec4 mask = groundMask(root);
-      float rough = fbm2(root * 0.045) * 0.65 + noise2(root * 0.9) * 0.2 + noise2(root * 0.011) * 0.22; vec4 kind = groundKind(root, y, slope, mask, rough);
-      vec2 pathUv = vec2(root.x + 160.0, root.y + 2000.0) / vec2(320.0, 2100.0); float path = texture2D(uPath, pathUv).r * 8.0;
-      vec4 r = aSpot; float grow = 1.0; ${keep}
-      float away = distance(root, uEye.xz); grow *= 1.0 - smoothstep(V * 0.62, V * 0.97, away);
-      if (y < 148.3 && y > 120.0 && distance(root, vec2(15.0, -819.0)) < 135.0) grow = 0.0;
-      float tall = (${size}) * grow, turn = r.z * 6.283; vUp = position.y; vSpot = r; vRoot = vec3(root.x, y, root.y);
-      vec3 v = position * vec3(1.0, 1.0, 1.0); v.xz = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * v.xz;
+// ---------- Undergrowth ----------
+// Every species is a pattern of spots that repeats over the land and travels with the eye. Close by, a spot shows the scanned
+// plant; further off, a picture of the same plant on two crossed cards; and the graphics card skips whatever is out of view.
+//   parts: which shapes of the model (default: all)     cell, each: size of the pattern in metres, plants per square metre
+//   near: metres with real shapes     reach: cells across for the pictures     keep: GLSL, sets 'grow' (0 = none here)
+//   size: GLSL, metres     tint: GLSL, changes diffuseColor.rgb
+const patch = (n, scale, from) => `smoothstep(${from.toFixed(2)}, ${(from + 0.10).toFixed(2)}, noise2(root * ${scale.toFixed(3)} + ${(n * 17.3).toFixed(1)}) + 0.18 * noise2(root * 0.7 + ${n}.0) - 0.09)`;
+const lower = 'mix(1.0, 0.42, smoothstep(110.0, 235.0, y))';      // plants get smaller with height
+const greener = 'diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1))) * vec3(0.80, 1.18, 0.40), 0.55);';
+const dryness = 'float dry = smoothstep(0.34, 0.78, fbm2(vRoot.xz * 0.045) * 0.62 + 0.30 * vSpot.w + smoothstep(110.0, 230.0, vRoot.y) * 0.35);';
+const SPECIES = [
+  // grasses
+  { model: 'grass-broad', cell: 12, each: 17, near: 5.4, reach: 7, keep: `grow = step(r.w * 0.9, (kind.x * 1.15 + kind.y * 0.75 * ${patch(1, 0.16, 0.42)}) * trod);`,
+    size: `(0.24 + 0.34 * r.z + 0.34 * noise2(root * 0.13)) * ${lower}`, tint: `${dryness} ${greener} diffuseColor.rgb *= mix(vec3(0.72, 0.92, 0.55), vec3(1.30, 1.08, 0.72), dry) * (0.75 + 0.5 * vSpot.z);` },
+  { model: 'grass-seed', cell: 14, each: 6.5, near: 6.5, reach: 7, keep: `grow = step(0.35, kind.x * trod) * ${patch(2, 0.075, 0.46)};`,
+    size: `(0.46 + 0.62 * r.w) * ${lower}`, tint: `${dryness} diffuseColor.rgb *= mix(vec3(0.95, 1.05, 0.75), vec3(1.7, 1.35, 0.85), dry);` },
+  // flowers
+  { model: 'dandelion', cell: 16, each: 1.0, near: 8, reach: 4, keep: `grow = step(0.5, kind.x * trod) * ${patch(3, 0.09, 0.42)};`, size: `(0.20 + 0.16 * r.w) * ${lower}`, tint: 'diffuseColor.rgb *= vec3(1.15, 1.1, 0.9);' },
+  { model: 'celandine', cell: 16, each: 1.8, near: 7, reach: 4, keep: `grow = step(0.4, (kind.x + kind.y * 0.6) * trod) * ${patch(4, 0.11, 0.46)};`, size: '0.18 + 0.16 * r.w', tint: 'diffuseColor.rgb *= 1.15;' },
+  // the same daisy in white, pink and violet
+  { model: 'ursinia', cell: 16, each: 3.4, near: 8, reach: 4, keep: `grow = step(0.5, kind.x * trod) * ${patch(5, 0.07, 0.38)};`, size: `(0.24 + 0.22 * r.w) * ${lower}`,
+    tint: 'float petal = smoothstep(0.10, 0.28, diffuseColor.r - diffuseColor.b * 1.6 - max(diffuseColor.g - diffuseColor.r * 0.62, 0.0) * 2.0); float pick = fract(vSpot.w * 3.0 + floor(noise2(vRoot.xz * 0.06) * 4.0) * 0.37); float bright = diffuseColor.r; vec3 hue = pick < 0.42 ? vec3(0.95, 0.93, 0.88) : pick < 0.70 ? vec3(0.42, 0.22, 0.85) : pick < 0.88 ? vec3(0.92, 0.34, 0.58) : vec3(1.0, 0.62, 0.10); diffuseColor.rgb = mix(diffuseColor.rgb * vec3(0.95, 1.1, 0.7), hue * (0.25 + 1.1 * bright), petal);' },
+  { model: 'empodium', cell: 16, each: 0.9, near: 8, reach: 4, keep: `grow = step(0.4, kind.x * trod) * ${patch(6, 0.10, 0.44)};`, size: `(0.26 + 0.20 * r.w) * ${lower}`, tint: 'diffuseColor.rgb *= vec3(1.0, 1.05, 0.95);' },
+  { model: 'heliophila', cell: 18, each: 0.9, near: 8, reach: 4, keep: `grow = step(0.4, kind.x * trod) * ${patch(7, 0.08, 0.42)};`, size: `(0.42 + 0.36 * r.w) * ${lower}`, tint: 'float pale = smoothstep(0.25, 0.6, diffuseColor.b); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.36, 0.95) * (0.4 + diffuseColor.b), pale * 0.85);' },
+  { model: 'sorrel', parts: /_[bcde]$/, cell: 14, each: 3.0, near: 6, reach: 4, keep: `grow = step(0.4, kind.y * trod) * ${patch(8, 0.13, 0.44)};`, size: '0.16 + 0.12 * r.w' },
+  // herbs and ferns
+  { model: 'nettle', cell: 18, each: 0.8, near: 8, reach: 4, keep: `grow = step(0.4, (kind.y + kind.x * 0.5) * trod) * ${patch(9, 0.10, 0.52)};`, size: `(0.45 + 0.5 * r.w) * ${lower}`, tint: 'diffuseColor.rgb *= vec3(1.25, 1.4, 1.0);' },
+  { model: 'dock', cell: 18, each: 0.7, near: 8, reach: 4, keep: `grow = step(0.4, (kind.y + kind.x) * trod) * ${patch(10, 0.12, 0.50)};`, size: `(0.30 + 0.34 * r.w) * ${lower}`, tint: 'diffuseColor.rgb *= vec3(1.5, 1.7, 1.2);' },
+  { model: 'herb', cell: 18, each: 0.8, near: 8, reach: 4, keep: `grow = step(0.4, (kind.y * 0.8 + kind.x) * trod) * ${patch(11, 0.09, 0.50)};`, size: `(0.40 + 0.45 * r.w) * ${lower}`, tint: 'diffuseColor.rgb *= vec3(0.95, 1.05, 0.8);' },
+  { model: 'fern', cell: 20, each: 0.85, near: 10, reach: 5, keep: `grow = step(0.35, kind.y * trod) * ${patch(12, 0.055, 0.40)};`, size: '0.55 + 0.85 * r.w', tint: 'diffuseColor.rgb *= vec3(0.85, 1.0, 0.7);' },
+  // bushes
+  { model: 'willow', cell: 26, each: 0.15, near: 15, reach: 5, keep: `grow = step(0.4, (kind.x + kind.y) * trod) * smoothstep(1.6, 3.2, path) * ${patch(13, 0.05, 0.40)};`, size: `(0.9 + 1.5 * r.w) * ${lower}`, tint: `${greener} diffuseColor.rgb *= vec3(0.85, 1.0, 0.75);` },
+  { model: 'periwinkle', cell: 22, each: 0.4, near: 12, reach: 5, keep: `grow = step(0.4, (kind.x * 0.7 + kind.y) * trod) * smoothstep(1.2, 2.4, path) * ${patch(14, 0.06, 0.46)};`, size: `(0.6 + 0.6 * r.w) * ${lower}` },
+  { model: 'heath', cell: 20, each: 0.7, near: 10, reach: 5, keep: `grow = step(0.25, (kind.x + kind.y * 0.8 + (1.0 - kind.z) * smoothstep(150.0, 190.0, y) * 0.6) * trod) * ${patch(15, 0.06, 0.45)} * (1.0 - smoothstep(235.0, 262.0, y));`, size: '0.5 + 0.7 * r.w', tint: 'diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.35, 0.72, 0.85), smoothstep(0.55, 0.7, noise2(vRoot.xz * 0.09)));' },
+];
+
+// The vertex work that all species share: find the spot, skip it if it can't be seen, stand the plant there.
+const plantHead = /* glsl */`attribute vec4 aSpot; varying vec4 vSpot; varying vec3 vRoot; ${heightGLSL} ${slopeGLSL}
+  uniform sampler2D uPath; uniform vec3 uWalker;
+  float hash2(vec2 p) { uvec2 q = uvec2(ivec2(floor(p))); uint h = q.x * 374761393u + q.y * 668265263u; h = (h ^ (h >> 13)) * 1274126177u; h ^= h >> 16; return float(h & 0xffffffu) / 16777216.0; }
+  float noise2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hash2(i), hash2(i + vec2(1, 0)), f.x), mix(hash2(i + vec2(0, 1)), hash2(i + vec2(1, 1)), f.x), f.y); }
+  float fbm2(vec2 p) { float a = 0.5, t = 0.0; for (int i = 0; i < 5; i++) { t += a * noise2(p); a *= 0.5; p = mat2(1.6, 1.2, -1.2, 1.6) * p; } return t; }
+  ${groundKindGLSL}`;
+const plantBody = ({ keep, size, near, cell, reach }, card) => /* glsl */`{
+  const float W = ${(card ? cell * reach : cell).toFixed(1)}; vec2 root = uEye.xz + mod(aSpot.xy * ${cell.toFixed(1)} - uEye.xz + W * 0.5, vec2(W)) - W * 0.5;
+  vec4 r = vec4(aSpot.xy - floor(aSpot.xy), aSpot.zw); vec2 from = root - uEye.xz, ahead = -vec2(viewMatrix[0][2], viewMatrix[2][2]); float away = length(from), swap1 = ${near.toFixed(1)} * (0.82 + 0.18 * r.x);
+  bool see = ${card ? `away >= swap1 && away < W * 0.5` : 'away < swap1'} && (away < 2.5 || dot(from, normalize(ahead + 1e-5)) > away * 0.42);
+  transformed = vec3(root.x, uEye.y - 900.0, root.y); vSpot = r;
+  if (see) {
+    float y = groundHeight(root); vec2 slope = groundSlope(root), pathUv = vec2(root.x + 160.0, root.y + 2000.0) / vec2(320.0, 2100.0); vec4 mask = groundMask(root), near1 = texture2D(uPath, pathUv);
+    float rough = fbm2(root * 0.045) * 0.65 + noise2(root * 0.9) * 0.2 + noise2(root * 0.011) * 0.22, path = near1.r * 8.0; vec4 kind = groundKind(root, y, slope, mask, rough); kind *= vec4(1.0 - kind.w, 1.0 - kind.w, 1.0, 1.0);
+    float trod = smoothstep(0.45, 1.25, path + (r.z - 0.5) * 0.5) * step(0.30 + 0.03 * r.z, near1.g), grow = 1.0;       // not on the path, not in the river
+    ${keep}
+    ${card ? 'grow *= 1.0 - smoothstep(W * 0.36, W * 0.5, away + (r.w - 0.5) * W * 0.12);' : ''}
+    if (y < 148.4 && y > 120.0 && distance(root, vec2(15.0, -819.0)) < 135.0) grow = 0.0;
+    if (grow > 0.05) {
+      float tall = (${size}) * grow, turn = r.z * 6.283; vec3 v = position; v.xz = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * v.xz; vRoot = vec3(root.x, y, root.y);
       float when = uTime * (1.4 + uGust) + root.x * 0.25 + root.y * 0.2, wave = sin(when) + 0.5 * sin(when * 2.3 + r.w * 6.0);
-      vec2 lean = vec2(0.55, 0.3) * (wave * (0.35 + uGust * 0.9) + uGust) * ${sway} + (vec2(r.w, r.z) - 0.5) * 0.5;
-      vec2 from = root - uWalker.xz; float near1 = length(from); lean += from / max(near1, 0.1) * smoothstep(1.7, 0.4, near1) * 0.9;
-      v.xz += lean * v.y * v.y; v *= tall; transformed = vec3(root.x, y - 0.02, root.y) + v; if (grow < 0.05) transformed = vec3(root.x, y - 5.0, root.y); }`,
-    top: 'varying vec4 vSpot; varying float vUp; varying vec3 vRoot;',
-    paint: look,
-    bump: 'normal = normalize((viewMatrix * vec4(normalize(vec3(0.0, 1.0, 0.0) + (vec4(normal, 0.0) * viewMatrix).xyz * 0.25), 0.0)).xyz);',
-    uniforms: { uPath: shared.uPath },
+      vec2 lean = vec2(0.55, 0.3) * (wave * (0.16 + uGust * 0.45) + uGust * 0.6) + (vec2(r.w, r.x) - 0.5) * 0.35;
+      vec2 step1 = root - uWalker.xz; float close = length(step1); lean += step1 / max(close, 0.1) * smoothstep(1.4, 0.3, close) * 0.8;
+      v.xz += lean * v.y * v.y; transformed = vRoot + vec3(0.0, -0.015 - 0.02 * tall, 0.0) + v * tall;
+      transformed.y -= dot(v.xz * tall, -slope) * 0.8;       // sits along the slope
+    }
+  }
+}`;
+export function makeUndergrowth({ scene, renderer, models, drawOnce }) {
+  const COLUMNS = 8, ROWS = 7, SIDE = 256, atlas = new THREE.WebGLRenderTarget(COLUMNS * SIDE, ROWS * SIDE, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, samples: 4, type: THREE.HalfFloatType });
+  atlas.texture.anisotropy = 4;
+  const stage = new THREE.Scene(); let cells = 0;
+  // Two crossed cards.
+  const cross = new THREE.PlaneGeometry(1, 1); cross.translate(0, 0.5, 0);
+  const cardShape = (() => { const p = [], uv = [], n = [], ix = []; for (const turn of [0, Math.PI / 2]) { const at = p.length / 3; for (const [x, y] of [[-0.5, 0], [0.5, 0], [0.5, 0.55], [-0.5, 0.55], [0.5, 1], [-0.5, 1]]) { p.push(x * Math.cos(turn), y, x * Math.sin(turn)); uv.push(x + 0.5, y); n.push(0, 1, 0); } ix.push(...[0, 1, 2, 0, 2, 3, 3, 2, 4, 3, 4, 5].map(i => i + at)); }
+    const g = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(p, 3)).setAttribute('normal', new THREE.Float32BufferAttribute(n, 3)).setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(ix); return g; })();
+  const top = 'varying vec4 vSpot; varying vec3 vRoot;', upright = 'normal = normalize((viewMatrix * vec4(normalize(vec3(0.0, 1.0, 0.0) + (vec4(normal, 0.0) * viewMatrix).xyz * 0.22), 0.0)).xyz);';
+  const shade = 'diffuseColor.rgb *= mix(0.42, 1.08, smoothstep(0.0, 0.30, vWorldP.y - vRoot.y));';       // darker near the ground, between the others
+  const nearSets = [];       // the real shapes near the eye; only those in view are sent to the graphics card
+  const add = (geometry, spots, extra, material, options) => {
+    const g = new THREE.InstancedBufferGeometry(); g.index = geometry.index; Object.assign(g.attributes, geometry.attributes);
+    g.setAttribute('aSpot', new THREE.InstancedBufferAttribute(spots, 4)); if (extra) g.setAttribute('aCell', new THREE.InstancedBufferAttribute(extra, 1)); g.instanceCount = spots.length / 4;
+    const mesh = new THREE.Mesh(g, alpine(material, options)); mesh.frustumCulled = false; mesh.receiveShadow = true; mesh.layers.set(1); scene.add(mesh);      // layer 1: not in the reflections
+    return g;
+  };
+  SPECIES.forEach((s, index) => withSeed(200 + index, () => {
+    const shapes = [], model = models[s.model]; model.updateMatrixWorld(true);
+    model.traverse(m => {
+      if (!m.isMesh || (s.parts && !s.parts.test(m.name))) return;
+      const g = plain(m.geometry, ['position', 'normal', 'uv']).clone().applyMatrix4(m.matrixWorld); g.computeBoundingBox(); const b = g.boundingBox, z = b.getSize(new THREE.Vector3()), k = 1 / Math.max(z.x, z.y, z.z);
+      g.translate(-(b.min.x + b.max.x) / 2, -Math.max(b.min.y, -0.02), -(b.min.z + b.max.z) / 2); g.scale(k, k, k); shapes.push({ g, map: m.material.map });
+    });
+    const first = cells; cells += shapes.length;
+    shapes.forEach(({ g, map }, i) => { const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map, alphaTest: 0.35, side: THREE.DoubleSide })); mesh.position.set((first + i) % COLUMNS + 0.5, Math.floor((first + i) / COLUMNS), 0); stage.add(mesh); });
+    const n = Math.max(shapes.length, Math.round(s.cell * s.cell * s.each)), pattern = Array.from({ length: n }, () => [random(), random(), random(), random()]), paint = `${s.tint ?? ''} ${shade}`;
+    shapes.forEach(({ g, map }, i) => { const own = new Float32Array(pattern.filter((_, k) => k % shapes.length === i).flat()), made = add(g, own.slice(), null, new THREE.MeshStandardMaterial({ map, alphaTest: 0.35, side: THREE.DoubleSide, roughness: 0.8, alphaToCoverage: true }), { through: 0.5, head: plantHead, body: plantBody(s, false), top, paint, bump: upright, uniforms: { uPath: shared.uPath } }); made.attributes.aSpot.setUsage(THREE.DynamicDrawUsage); nearSets.push({ geometry: made, own, cell: s.cell, near: s.near }); });
+    const all = new Float32Array(n * s.reach * s.reach * 4), which = new Float32Array(n * s.reach * s.reach); let k = 0;
+    for (let a = 0; a < s.reach; a++) for (let b = 0; b < s.reach; b++) pattern.forEach((p, i) => { all.set([p[0] + a, p[1] + b, p[2], p[3]], k * 4); which[k++] = first + i % shapes.length; });
+    add(cardShape, all, which, new THREE.MeshStandardMaterial({ map: atlas.texture, alphaTest: 0.30, side: THREE.DoubleSide, roughness: 0.85, alphaToCoverage: true }), {
+      through: 0.4, head: `attribute float aCell; ${plantHead}`, top, bump: upright, uniforms: { uPath: shared.uPath },
+      body: `${plantBody(s, true)} vMapUv = (vec2(mod(aCell, ${COLUMNS}.0), floor(aCell / ${COLUMNS}.0)) + clamp(uv, 0.01, 0.99)) / vec2(${COLUMNS}.0, ${ROWS}.0);`,
+      paint: `diffuseColor.rgb /= max(diffuseColor.a, 0.25); diffuseColor.a = clamp(diffuseColor.a * (1.15 + 0.05 * distance(vWorldP, uEye)), 0.0, 1.0); ${paint}` });
   }));
-  mesh.frustumCulled = false; mesh.receiveShadow = true;
-  mesh.layers.set(1);                  // not in the lake's reflection
-  return mesh;
-}
-export function makeMeadow(scene) {
-  // A tuft: a few bent blades.
-  const blades = [];
-  withSeed(8, () => { for (let i = 0; i < 6; i++) {
-    const h = between(0.6, 1.05), w = between(0.022, 0.036), lean = between(0.05, 0.42), b = new THREE.PlaneGeometry(1, 1, 1, 3); b.translate(0, 0.5, 0);
-    const p = b.attributes.position;
-    for (let k = 0; k < p.count; k++) { const y = p.getY(k); p.setXYZ(k, p.getX(k) * w * (1 - y * 0.92), y * h, lean * y * y); }
-    b.rotateY(between(0, 6.28)); b.translate(between(-0.13, 0.13), 0, between(-0.13, 0.13)); b.computeVertexNormals(); blades.push(b);
-  } });
-  const grass = withSeed(9, () => carpet(mergeGeometries(blades), GRASS, GRASS_VIEW, new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.75 }), {
-    keep: `float lush = kind.x + kind.y * 0.55 * smoothstep(0.35, 0.6, noise2(root * 0.21)); grow = step(r.w * 0.85 + 0.1, lush * (1.0 - kind.w)) * smoothstep(0.55, 1.5, path + (r.z - 0.5) * 0.5);`,
-    size: '(0.20 + 0.36 * r.z + 0.30 * noise2(root * 0.12)) * mix(1.0, 0.45, smoothstep(60.0, 220.0, y))', sway: '1.0',
-    look: `float dry = smoothstep(0.30, 0.80, fbm2(vRoot.xz * 0.045) * 0.65 + 0.3 * vSpot.w + smoothstep(90.0, 220.0, vRoot.y) * 0.4);
-      diffuseColor.rgb = mix(vec3(0.10, 0.165, 0.028), vec3(0.30, 0.26, 0.085), dry) * (0.35 + 1.15 * vUp) * (0.75 + 0.5 * vSpot.w);`,
-  }));
-  // A flower: a stem and a ring of petals.
-  const parts = [], stem = new THREE.PlaneGeometry(0.03, 0.92, 1, 3); stem.translate(0, 0.46, 0); parts.push(stem);
-  for (let i = 0; i < 6; i++) { const petal = new THREE.CircleGeometry(0.095, 5); petal.scale(0.62, 1, 1); petal.translate(0, 0.10, 0); petal.rotateX(-1.15); petal.rotateY(i / 6 * Math.PI * 2); petal.translate(0, 0.93, 0); parts.push(petal); }
-  const flowers = withSeed(10, () => carpet(mergeGeometries(parts.map(p => { const g = p.toNonIndexed(); g.setAttribute('aPetal', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count).fill(p === stem ? 0 : 1), 1)); return g; })), FLOWERS, FLOWER_VIEW,
-    new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.7 }), {
-      keep: 'grow = step(0.5, kind.x * (1.0 - kind.w)) * step(0.52 + 0.25 * r.w, noise2(root * 0.10 + 3.0) + 0.22 * noise2(root * 0.6)) * smoothstep(0.7, 1.4, path);',
-      size: '(0.30 + 0.34 * r.w) * mix(1.0, 0.5, smoothstep(60.0, 220.0, y))', sway: '0.8',
-      look: `float which = fract(noise2(vRoot.xz * 0.07) * 3.7 + vSpot.w * 0.35);
-        vec3 petal = which < 0.30 ? vec3(0.86, 0.84, 0.78) : which < 0.55 ? vec3(0.26, 0.17, 0.72) : which < 0.78 ? vec3(0.88, 0.58, 0.05) : vec3(0.74, 0.10, 0.30);
-        diffuseColor.rgb = vUp < 0.915 ? vec3(0.10, 0.17, 0.04) : mix(vec3(0.80, 0.56, 0.05), petal, smoothstep(0.935, 0.95, vUp));`,
-    }));
-  scene.add(grass, flowers);
-  return { grass, flowers };
+  if (cells > COLUMNS * ROWS) throw new Error(`${cells} plants do not fit in the picture`);
+  const eye = new THREE.OrthographicCamera(0, COLUMNS, ROWS, 0, 0, 10); eye.position.z = 5;
+  drawOnce(() => {
+    const before = renderer.getClearColor(new THREE.Color()), alpha = renderer.getClearAlpha();
+    renderer.setRenderTarget(atlas); renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(stage, eye);
+    renderer.setRenderTarget(null); renderer.setClearColor(before, alpha);
+  });
+  return {
+    follow(x, z, dx, dz, wide) {
+      for (const { geometry, own, cell, near } of nearSets) {
+        const spot = geometry.attributes.aSpot, out = spot.array; let n = 0;
+        for (let i = 0; i < own.length; i += 4) {
+          let ox = (own[i] * cell - x + cell / 2) % cell, oz = (own[i + 1] * cell - z + cell / 2) % cell; if (ox < 0) ox += cell; if (oz < 0) oz += cell; ox -= cell / 2; oz -= cell / 2;
+          const d = Math.hypot(ox, oz); if (d > near || (d > 2 && ox * dx + oz * dz < d * (wide - 0.15))) continue;
+          out[n++] = own[i]; out[n++] = own[i + 1]; out[n++] = own[i + 2]; out[n++] = own[i + 3];
+        }
+        geometry.instanceCount = n / 4; spot.clearUpdateRanges(); if (n) { spot.addUpdateRange(0, n); spot.needsUpdate = true; }
+      }
+    },
+  };
 }

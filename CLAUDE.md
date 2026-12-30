@@ -8,7 +8,7 @@ A scroll-driven three.js scene: the camera walks from a valley up to a summit wh
 
 `./start.sh [port]` serves the folder without caching, reloads the open page when a file changes, and opens the browser (default port 8084). No build step, linter or tests: plain ES modules, checked by looking at the page and its console. three.js 0.188.0 comes from a CDN through the import map in `index.html`.
 
-Address options: `?stats` puts `stats.renderer.info`, `stats.camera` and `__stops` (scroll fraction of each viewpoint) on `window`; `?sharp` keeps full resolution; `?calm` turns the moments off. Expect 3 to 7 million triangles per frame.
+Address options: `?stats` puts `stats.renderer.info`, `stats.camera` and `__stops` (scroll fraction of each viewpoint) on `window`; `?sharp` keeps full resolution; `?calm` turns the moments off. Expect 5 to 10 million triangles per frame.
 
 ## The land
 
@@ -23,7 +23,7 @@ The journey runs towards negative z, from z = 60 to -1945. Route heights are gro
 
 ## Light and air (`air.js`)
 
-- `DAY` is the time of day, keyed by the camera's z; `MIST` is the cloud layer. The layer should only change height where its cover is 0, or it sweeps over the camera.
+- `DAY` is the time of day, keyed by the camera's z; `FOG` is the valley's ground mist, which thins gradually along the walk; `MIST` is the cloud layer. The layer should only change height where its cover is 0, or it sweeps over the camera.
 - `uSun` is where light comes from and becomes the moon at night; they swap while neither gives light. `uSunset` always follows the sun and colours the sky.
 - `alpine(material, options)` patches a standard material with haze, mountain shadows (`mountainSun`), wind, and snow above the snow line. All solid things go through it; custom `ShaderMaterial`s use `airGLSL` and call `hazed()` themselves. There is no three.js fog and no environment map.
 - `alpine()` throws if a three.js shader line it replaces is missing, so an upgrade fails loudly. The program cache key contains the source of every option, not the values of `uniforms`.
@@ -34,8 +34,11 @@ The journey runs towards negative z, from z = 60 to -1945. Route heights are gro
 ## Drawing
 
 - `ground.js`: nine rings of squares that follow the camera, displaced in the vertex shader. `groundKind()` decides grass, woods, rock and snow; grass and flowers use it too.
-- Trees: real shapes within `NEAR_TREES`, one instanced picture each beyond that. Grass and flowers are one patch that wraps around the camera, placed entirely in the vertex shader.
-- Rocks, ferns, logs: `spread()` in `main.js` → `scatter()` in `lod.js`. Changing matrices afterwards does nothing.
+- Trees (`makeForest`): two versions by distance (`TREE_LEVELS`), then one instanced picture each. `forest.follow()` refills them as the camera moves.
+- Small plants (`makeUndergrowth`): each entry in `SPECIES` is a pattern that wraps around the camera, placed in the vertex shader; its `keep` code decides where it grows. Real scans up to `near` metres, crossed pictures from an atlas drawn at startup beyond that.
+- `water.js`: the river is a `Reflector` moved by `river.follow(z)`. The falls take their edge from `groundHeight()`, so they fit the land after `route.json` changes. The rainbow is a 42 degree circle around the point opposite the sun as seen from the camera, so it moves with the visitor; it depends on the sun's place in `DAY`.
+- `toRiver()` is metres from the water's edge, negative in the water. River points in `route.json` are `[x, y, z, half width]`.
+- Rocks, logs, stumps: `spread()` in `main.js` → `scatter()` in `lod.js`. Changing matrices afterwards does nothing.
 - Layer 1 holds things that are left out of the lake's reflection. The lake renders the scene a second time when it is in view.
 - Order: scene → `Clouds` (needs the depth texture) → `nearby` scene with snow and pollen → bloom → output.
 - Pictures drawn once at startup go through `drawOnce()`, so they are redrawn after a lost graphics context.

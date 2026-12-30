@@ -9,7 +9,7 @@ import { MeshoptSimplifier } from 'three/addons/libs/meshopt_simplifier.module.j
 const LEVELS = [1, 0.3, 0.1, 0.03];              // share of the triangles to aim for in each version
 const STRAY = [0, 0.003, 0.009, 0.03];           // how far a version may stray from the true shape, as a share of its size
 const SIZES = [0, 0.4, 0.14, 0.05];              // use the next version when smaller than this share of the screen height
-const MOST = 14000;                              // triangles in the finest version; scans come with far more
+const MOST = 40000;                              // triangles in the finest version; scans come with far more
 const TOO_SMALL = 0.0045;                        // skip anything smaller than this
 const SHADOW_REACH = 48;                         // metres around the shadow centre that cast shadows
 

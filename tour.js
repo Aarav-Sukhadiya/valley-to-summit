@@ -12,13 +12,13 @@ export const STOPS = [
   { z: 60, look: [0, 170, -1100], title: 'Valley to summit', text: 'Scroll to walk up the mountain. The day passes as you climb, and the view slows wherever there is something to see.' },
   { z: -75, look: [34, 9, -150], title: 'The meadow', text: 'Mist lifts off the river as the first sun reaches the valley floor.' },
   { z: -345, look: [-3, 50, -400], title: 'The spruce forest', text: 'Little light gets through, so moss and ferns have the ground to themselves.' },
-  { z: -500, look: [46, 101, -562], title: 'The falls', text: 'Everything that melts above comes down here, fifty metres in one drop.' },
+  { z: -500, look: [58, 101, -598], title: 'The falls', text: 'Everything that melts above comes down here, seventy-six metres in one drop.' },
   { z: -738, look: [-58, 158, -1050], title: 'The mirror lake', text: 'When the wind stops, there are two mountains.' },
   { z: -1055, look: [10, 158, -850], title: 'Above the trees', text: 'Look back. The lake is already small, and the last trees give up around here.' },
   { z: -1290, look: [170, 285, -1450], title: 'The ridge', text: 'Two valleys, one step apart. Eagles ride the wind that rises between them.' },
   { z: -1490, look: [-46, 352, -1572], title: 'The glacier', text: 'It looks still, but it moves about a hand’s width every day.' },
   { z: -1603, look: [-14, 377.5, -1640], title: 'Inside the ice', text: 'Only blue light makes it through. This snow fell centuries ago.' },
-  { z: -1796, look: [-7, 501.6, -1816], title: 'High camp', text: 'The clouds close below you, and someone has left a light on.' },
+  { z: -1798, look: [4.9, 500.2, -1807.5], title: 'High camp', text: 'Two tents behind a wall of snow, something warm on the stove, and the clouds closing below.' },
   { z: -1945, look: [-60, 730, -2170], title: 'The summit', text: 'There is nowhere higher to go. Stay a while and watch the sky.' },
 ];
 

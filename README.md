@@ -2,6 +2,7 @@
 
 A walk up a mountain in the browser, from a misty meadow at dawn to the summit under the northern lights. Made with three.js.
 
+![The falls](docs/falls.jpg)
 ![The mirror lake](docs/lake.jpg)
 ![High camp](docs/camp.jpg)
 ![The summit](docs/summit.jpg)
@@ -10,17 +11,17 @@ Run `./start.sh`, then scroll. Click the dots or press the left and right arrow 
 
 Stay at a viewpoint for a few seconds and something happens there. Add `?calm` to the address to turn that off.
 
-- `route.json`: where the path, river, lake and falls run. Run `tools/make-terrain.sh` after changing it (needs gcc)
+- `route.json`: where the path, river, lake and falls run (a river point's fourth number is half its width). Run `tools/make-terrain.sh` after changing it (needs gcc)
 - `tour.js`: the viewpoints, with their captions and where the camera looks
 - `moments.js`: what happens when you stay at a viewpoint
 - `air.js`: the time of day along the climb (`DAY`, `MIST`), the sky, stars and northern lights, haze and mountain shadows
 - `ground.js`: grass, forest floor, rock and snow on the land
-- `plants.js`: trees, grass and flowers, with their amounts at the top
+- `plants.js`: trees, and the grasses, flowers, ferns and shrubs (`SPECIES`: how many, how tall and where each grows)
 - `water.js`: the lake, river and falls
 - `clouds.js`: the cloud layer and the morning mist
-- `ice.js`, `camp.js`, `life.js`: the glacier's ice cave; the tent, cairns and flags; birds, butterflies, snow and pollen
-- `main.js`: rocks, logs and ferns (amounts at the top), and everything put together
+- `ice.js`, `camp.js`, `life.js`: the glacier's ice cave; the camp and the cairns along the trail; birds, butterflies, snow and pollen
+- `main.js`: rocks, logs and stumps (amounts at the top), and everything put together
 - `world.js`: the land's height and the route
 - `lod.js`: draws only what is in view, with simpler versions of things further away
 
-Models and textures in `assets/` are from Poly Haven (CC0, free for any use), shrunk for the web. The mountains (`terrain.bin.gz`), trees, birds, ice and tent are made by the code here.
+Models and textures in `assets/` are from Poly Haven (CC0, free for any use), shrunk for the web. The mountains (`terrain.bin.gz`), birds, ice and tents are made by the code here.
